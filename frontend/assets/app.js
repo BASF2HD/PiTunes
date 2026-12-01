@@ -1363,8 +1363,18 @@ window.addEventListener("pageshow", (event) => {
 bootstrapLibrary().catch(showError);
 refreshPlayer();
 refreshWifiStatus().catch(() => {});
-setInterval(refreshPlayer, 1500);
-setInterval(() => updatePlaybackUi({ renderRows: false }), 500);
+setInterval(() => {
+  if (!document.hidden) refreshPlayer();
+}, 1500);
+setInterval(() => {
+  if (!document.hidden) updatePlaybackUi({ renderRows: false });
+}, 500);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    refreshPlayer();
+    updatePlaybackUi({ renderRows: false });
+  }
+});
 setInterval(async () => {
   if (state.activeDropdown !== "settings-dropdown") return;
   const wifiBefore = wifiUiSnapshot();

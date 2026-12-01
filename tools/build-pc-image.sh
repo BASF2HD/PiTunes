@@ -126,7 +126,7 @@ run apt-get install -y --no-install-recommends "${KERNEL}" initramfs-tools e2fsp
 SOURCE="${TARGET}/tmp/pitunes-src"
 mkdir "${SOURCE}"
 rsync -a --exclude='__pycache__' "${ROOT}"/{backend,config,frontend,nginx,scripts,systemd,install.sh,configure-mpd.sh} "${SOURCE}/"
-for patch_file in runtime.patch render-on-demand.patch kiosk-readiness.patch; do
+for patch_file in runtime.patch kiosk-readiness.patch; do
   patch --batch --forward --fuzz=0 -d "${SOURCE}" -p1 <"${ROOT}/image/pc/${patch_file}"
 done
 COMMIT="${PITUNES_INSTALL_COMMIT:-$(git -C "${ROOT}" rev-parse HEAD 2>/dev/null || true)}"

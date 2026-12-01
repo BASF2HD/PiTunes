@@ -2204,15 +2204,15 @@ def main():
         settings["storage_source"] = "local"
         write_settings(settings)
     root = music_root()
+    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    print(f"PiTunes API listening on http://{LISTEN_HOST}:{LISTEN_PORT}", flush=True)
     if music_found(root):
         start_scan(root)
     lib_userdata.enrich_radio_favicons_background()
     if start_mpd_idle_watcher:
         start_mpd_idle_watcher(LISTEN_PORT)
-    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    print(f"PiTunes API listening on http://{LISTEN_HOST}:{LISTEN_PORT}", flush=True)
     try:
         while True:
             time.sleep(3600)
