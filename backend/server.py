@@ -1814,6 +1814,10 @@ def compat_player_post(path, body):
     if path == "/api/player/play":
         track_file = body.get("file") or body.get("trackId")
         if track_file:
+            try:
+                lib_queries.increment_play_count(track_file)
+            except Exception:
+                pass
             return play_track({
                 "file": track_file,
                 "album": body.get("album") or body.get("albumId"),
@@ -1924,12 +1928,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_media_file(self, path):
+    def send_media_file(self, path, download=False):
         file_size = path.stat().st_size
         start = 0
         end = max(0, file_size - 1)
         status = 200
-        range_header = self.headers.get("Range", "")
+        range_header = "" if download else self.headers.get("Range", "")
         if range_header.startswith("bytes="):
             requested = range_header[6:].split(",", 1)[0]
             start_text, _, end_text = requested.partition("-")
@@ -1955,7 +1959,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "private, max-age=3600")
+        if download:
+            safe_name = path.name.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"; filename*=UTF-8\'\'{quote(path.name)}')
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Cache-Control", "private, max-age=3600")
         self.send_header("Content-Length", str(content_length))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
@@ -2060,6 +2069,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(art_path, cache_control=cache_control)
             elif parsed.path == "/api/stream":
                 self.send_media_file(audio_stream_file(query))
+            elif parsed.path == "/api/download":
+                self.send_media_file(audio_stream_file(query), download=True)
             elif parsed.path == "/api/health":
                 self.send_json({"ok": True, "time": int(time.time()), "library": use_library()})
             else:

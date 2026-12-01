@@ -833,17 +833,46 @@ def compat_album(item):
     }
 
 
+MOCK_PLAY_COUNTS = {}
+
+
+def mock_infer_codec(file_path):
+    ext = Path(str(file_path or "")).suffix.lower().lstrip(".")
+    return {
+        "wav": "PCM",
+        "wave": "PCM",
+        "aiff": "PCM",
+        "flac": "FLAC",
+        "mp3": "MPEG-1 Layer 3",
+        "m4a": "AAC",
+        "aac": "AAC",
+        "alac": "ALAC",
+        "ogg": "Vorbis",
+        "opus": "Opus",
+    }.get(ext, ext.upper() if ext else "Unknown")
+
+
 def compat_track(track):
     album = next((item for item in ALBUMS if item["album"] == track.get("album")), {})
+    file_path = track["file"]
+    codec = track.get("codec") or mock_infer_codec(file_path)
+    bitrate = int(track.get("bitrate") or (1411 if codec == "PCM" else (960 if codec == "FLAC" else 320)))
+    play_count = int(MOCK_PLAY_COUNTS.get(file_path, 0))
     return {
-        "id": track["file"],
-        "file": track["file"],
+        "id": file_path,
+        "file": file_path,
         "trackNumber": track["track"],
         "title": track["title"],
         "artist": track.get("artist", ""),
         "album": track.get("album", ""),
         "albumArtist": album.get("artist", ""),
         "year": album.get("year", ""),
+        "genre": track.get("genre") or album.get("genre") or "Jazz",
+        "codec": codec,
+        "bitrate": bitrate,
+        "bitRate": f"{bitrate} kbps" if bitrate > 0 else "",
+        "playCount": play_count,
+        "play_count": play_count,
         "duration": track["duration"],
     }
 
@@ -1106,15 +1135,28 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_media_file(self, raw_path):
+    def send_media_file(self, raw_path, download=False):
         root = Path(MOCK_SETTINGS["music_directory"]).expanduser().resolve()
-        target = (root / unquote(raw_path or "")).resolve()
+        rel = unquote(raw_path or "")
+        target = (root / rel).resolve()
         try:
             target.relative_to(root)
         except ValueError:
             self.json({"error": "Path is outside the music directory"}, 400)
             return
         if not target.is_file() or target.suffix.lower() not in AUDIO_EXTENSIONS:
+            if download and rel:
+                name = Path(rel).name or "track.wav"
+                payload = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+                safe_name = name.replace('"', "")
+                self.send_response(200)
+                self.send_header("Content-Type", audio_mime_type(Path(name)))
+                self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"; filename*=UTF-8\'\'{quote(name)}')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             self.json({"error": "Audio file not found"}, 404)
             return
 
@@ -1122,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
         start = 0
         end = max(0, file_size - 1)
         status = 200
-        range_header = self.headers.get("Range", "")
+        range_header = "" if download else self.headers.get("Range", "")
         if range_header.startswith("bytes="):
             requested = range_header[6:].split(",", 1)[0]
             start_text, _, end_text = requested.partition("-")
@@ -1147,7 +1189,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "private, max-age=3600")
+        if download:
+            safe_name = target.name.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"; filename*=UTF-8\'\'{quote(target.name)}')
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Cache-Control", "private, max-age=3600")
         self.send_header("Content-Length", str(content_length))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
@@ -1377,6 +1424,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif parsed.path == "/api/stream":
             self.send_media_file(query.get("file", [""])[0])
+        elif parsed.path == "/api/download":
+            self.send_media_file(query.get("file", [""])[0], download=True)
         else:
             self.send_static(parsed.path)
 
@@ -1400,8 +1449,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "trackId or albumId required"}, 400)
             return
         if parsed.path == "/api/player/play":
-            track = next((item for item in tracks if item["file"] == body.get("trackId")), None)
+            requested_file = body.get("file") or body.get("trackId")
+            track = next((item for item in tracks if item["file"] == requested_file), None)
             if track:
+                MOCK_PLAY_COUNTS[track["file"]] = int(MOCK_PLAY_COUNTS.get(track["file"], 0)) + 1
                 STATUS.update({"state": "play", "elapsed": 0, "duration": track["duration"], "song": track})
             else:
                 STATUS["state"] = "play"

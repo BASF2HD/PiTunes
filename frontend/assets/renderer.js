@@ -8,13 +8,13 @@ import { CONFIG, computeVisibleSideCount } from "./coverflow.js";
 
 const PLANE_WIDTH = 304;
 const PLANE_HEIGHT = 304;
-const COVERFLOW_ANGLE = 52 * (Math.PI / 180);
-const STACK_INNER_GAP = 16;
-const STACK_PIVOT_STEP = 76;
-const SLIDE_DEPTH = 268;
+const COVERFLOW_ANGLE = 65.25 * (Math.PI / 180);
+const STACK_INNER_GAP = 62;
+const STACK_PIVOT_STEP = 49;
+const SLIDE_DEPTH = 328;
 const DEFAULT_COVERFLOW_OFFSET_Y = 24;
-const CAMERA_Z = 890;
-const BASE_FOV = 30;
+const CAMERA_Z = 580;
+const BASE_FOV = 44.7;
 const MAX_FOV = 65;
 const CENTER_SCALE = 1.1;
 /* PiTunes has a separate top chrome row above the CoverFlow stage, unlike
@@ -25,7 +25,7 @@ const FULLSCREEN_CENTER_SCALE = 1.26;
 const FULLSCREEN_HEIGHT_FILL = 0.91;
 const FULLSCREEN_COVERFLOW_OFFSET_Y = 10;
 const MIN_CENTER_SCALE = 0.6;
-const SIDE_SCALE = 0.9;
+const SIDE_SCALE = 1.1;
 const SIDE_TO_CENTER_RATIO = SIDE_SCALE / CENTER_SCALE;
 const PIXEL_WHEEL_SCALE = 0.018;
 const LINE_WHEEL_SCALE = 0.12;
@@ -43,9 +43,28 @@ const MAX_WHEEL_STEP = 1.2;
    Safe path for UI work: sync overlays in app.js (seek strip, info
    panel) without calling refitStage() on every layout pass.
    ============================================================= */
-const MOVE_DURATION = 0.42;
-const ROTATION_DURATION = 0.28;
-const SCALE_DURATION = 0.32;
+const ANIMATION_PRESETS = {
+    // Previous PiTunes animation settings (kept so we can revert in one line)
+    previous: {
+        moveDuration: 0.42,
+        rotationDuration: 0.28,
+        scaleDuration: 0.32,
+        ease: "power2.out",
+    },
+    // Reverse-engineered from original iTunes 60fps Cover Flow recording:
+    // exponential decay v(t) = v0 * e^(-6.65t) — fast launch, silky slow settle into center.
+    itunes: {
+        moveDuration: 0.85,
+        rotationDuration: 0.85,
+        scaleDuration: 0.85,
+        ease: "expo.out",
+    },
+};
+const ACTIVE_ANIMATION_PRESET = ANIMATION_PRESETS.itunes;
+const MOVE_DURATION = ACTIVE_ANIMATION_PRESET.moveDuration;
+const ROTATION_DURATION = ACTIVE_ANIMATION_PRESET.rotationDuration;
+const SCALE_DURATION = ACTIVE_ANIMATION_PRESET.scaleDuration;
+const ANIMATION_EASE = ACTIVE_ANIMATION_PRESET.ease;
 const COVER_WIDTH_SYNC_ROT_EPS = 0.06;
 const COVER_WIDTH_SYNC_X_EPS = 2.5;
 const TEX_SIZE = 512;
@@ -497,7 +516,7 @@ function _moveSlide(targetIndex, options = {}) {
             animationEngine.to(slide.contentRoot.position, {
                 x: targetPivotOffsetX,
                 duration: MOVE_DURATION,
-                ease: "power2.out",
+                ease: ANIMATION_EASE,
                 overwrite: true,
             });
             _tweenTo(slide.position, { x: targetX, y: targetY, z: targetZ }, MOVE_DURATION);
@@ -715,7 +734,7 @@ function _tweenTo(target, props, duration) {
     animationEngine.to(target, {
         ...props,
         duration,
-        ease: "power2.out",
+        ease: ANIMATION_EASE,
         overwrite: true,
     });
 }

@@ -186,13 +186,31 @@ def list_albums(
     return {"albums": albums, "total": int(total), "offset": int(offset), "limit": int(limit)}
 
 
+def _format_bitrate(bitrate):
+    try:
+        kbps = int(bitrate or 0)
+    except (TypeError, ValueError):
+        return ""
+    return f"{kbps} kbps" if kbps > 0 else ""
+
+
+def increment_play_count(file_path):
+    if not file_path:
+        return
+    init_db()
+    conn = get_connection()
+    conn.execute("UPDATE tracks SET play_count = play_count + 1 WHERE file_path = ?", (str(file_path),))
+    conn.commit()
+
+
 def list_all_tracks(offset=0, limit=10000):
     init_db()
     conn = get_connection()
     total = conn.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()["c"]
     rows = conn.execute(
         """
-        SELECT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec, t.rating,
+        SELECT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec,
+               t.codec, t.bitrate, t.play_count, t.rating,
                a.id AS album_id, a.title AS album_title, a.year, a.genre,
                ar.name AS artist_name, aa.name AS album_artist_name
         FROM tracks t
@@ -219,6 +237,11 @@ def list_all_tracks(offset=0, limit=10000):
                 "title": row["title"],
                 "trackNumber": row["track_number"],
                 "duration": duration,
+                "codec": row["codec"] or "",
+                "bitrate": int(row["bitrate"] or 0),
+                "bitRate": _format_bitrate(row["bitrate"]),
+                "playCount": int(row["play_count"] or 0),
+                "play_count": int(row["play_count"] or 0),
                 "rating": int(row["rating"] or 0),
                 "album": row["album_title"],
                 "artist": _track_display_artist(row["track_artist"], row["artist_name"]),
@@ -247,7 +270,8 @@ def list_starred_tracks(file_paths):
         placeholders = ",".join("?" for _ in chunk)
         rows.extend(conn.execute(
             f"""
-            SELECT t.file_path, t.title, t.artist AS track_artist, t.composer, t.track_number, t.duration_sec, t.rating,
+            SELECT t.file_path, t.title, t.artist AS track_artist, t.composer, t.track_number, t.duration_sec,
+                   t.codec, t.bitrate, t.play_count, t.rating,
                    a.id AS album_id, a.title AS album_title, a.year, a.genre,
                    ar.name AS artist_name, aa.name AS album_artist_name
             FROM tracks t
@@ -273,6 +297,11 @@ def list_starred_tracks(file_paths):
                 "title": row["title"],
                 "trackNumber": row["track_number"],
                 "duration": duration,
+                "codec": row["codec"] or "",
+                "bitrate": int(row["bitrate"] or 0),
+                "bitRate": _format_bitrate(row["bitrate"]),
+                "playCount": int(row["play_count"] or 0),
+                "play_count": int(row["play_count"] or 0),
                 "rating": int(row["rating"] or 0),
                 "album": row["album_title"],
                 "artist": _track_display_artist(row["track_artist"], row["artist_name"]),
@@ -335,6 +364,7 @@ def album_tracks(album_id):
     rows = conn.execute(
         """
         SELECT t.file_path, t.title, t.artist, t.composer, t.track_number, t.duration_sec,
+               t.codec, t.bitrate, t.play_count,
                a.title AS album_title, a.year, a.genre, aa.name AS album_artist_name
         FROM tracks t
         JOIN albums a ON a.id = t.album_id
@@ -363,6 +393,11 @@ def album_tracks(album_id):
                 "year": str(row["year"] or ""),
                 "genre": row["genre"] or "",
                 "duration": duration,
+                "codec": row["codec"] or "",
+                "bitrate": int(row["bitrate"] or 0),
+                "bitRate": _format_bitrate(row["bitrate"]),
+                "playCount": int(row["play_count"] or 0),
+                "play_count": int(row["play_count"] or 0),
             }
         )
     if repaired_any:
@@ -440,6 +475,11 @@ def _track_row_to_entry(row):
         "title": row["title"],
         "trackNumber": row["track_number"],
         "duration": float(row["duration_sec"] or 0),
+        "codec": row["codec"] or "",
+        "bitrate": int(row["bitrate"] or 0),
+        "bitRate": _format_bitrate(row["bitrate"]),
+        "playCount": int(row["play_count"] or 0),
+        "play_count": int(row["play_count"] or 0),
         "rating": int(row["rating"] or 0),
         "album": row["album_title"],
         "artist": _track_display_artist(row["track_artist"], row["artist_name"]),
@@ -499,7 +539,8 @@ def search_tracks(query, limit=120):
     pattern = _fts_pattern(q)
     rows = conn.execute(
         """
-        SELECT DISTINCT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec, t.rating,
+        SELECT DISTINCT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec,
+               t.codec, t.bitrate, t.play_count, t.rating,
                a.id AS album_id, a.title AS album_title, a.year, a.genre,
                ar.name AS artist_name, aa.name AS album_artist_name
         FROM search_fts
@@ -519,7 +560,8 @@ def search_tracks(query, limit=120):
         like = f"%{q}%"
         rows = conn.execute(
             """
-            SELECT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec, t.rating,
+            SELECT t.file_path, t.title, t.artist AS track_artist, t.track_number, t.duration_sec,
+                   t.codec, t.bitrate, t.play_count, t.rating,
                    a.id AS album_id, a.title AS album_title, a.year, a.genre,
                    ar.name AS artist_name, aa.name AS album_artist_name
             FROM tracks t

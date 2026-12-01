@@ -150,6 +150,72 @@ def _tag_text(tags, *keys):
     return None
 
 
+def _infer_codec(path: Path, audio=None) -> str:
+    if audio is not None:
+        info_cls = getattr(getattr(audio, "info", None), "__class__", None)
+        info_name = (getattr(info_cls, "__name__", "") or "").lower()
+        codec_map = {
+            "flac": "FLAC",
+            "mp3": "MPEG-1 Layer 3",
+            "mpeg": "MPEG-1 Layer 3",
+            "mp4": "AAC",
+            "alac": "ALAC",
+            "aac": "AAC",
+            "oggopus": "Opus",
+            "opus": "Opus",
+            "oggvorbis": "Vorbis",
+            "vorbis": "Vorbis",
+            "wave": "PCM",
+            "wav": "PCM",
+            "aiff": "PCM",
+        }
+        for key, label in codec_map.items():
+            if key in info_name:
+                if key in ("mp3", "mpeg"):
+                    ver = getattr(audio.info, "version", 1)
+                    layer = getattr(audio.info, "layer", 3)
+                    ver_text = "2.5" if ver == 2.5 else str(int(ver) if ver else 1)
+                    layer_text = str(int(layer) if layer else 3)
+                    return f"MPEG-{ver_text} Layer {layer_text}"
+                if key == "mp4":
+                    codec_desc = str(getattr(audio.info, "codec_description", "") or getattr(audio.info, "codec", "") or "").lower()
+                    if "alac" in codec_desc:
+                        return "ALAC"
+                    if "aac" in codec_desc or "mp4a" in codec_desc:
+                        return "AAC"
+                return label
+    ext = path.suffix.lower().lstrip(".")
+    ext_map = {
+        "wav": "PCM",
+        "wave": "PCM",
+        "aiff": "PCM",
+        "aif": "PCM",
+        "flac": "FLAC",
+        "mp3": "MPEG-1 Layer 3",
+        "m4a": "AAC",
+        "aac": "AAC",
+        "alac": "ALAC",
+        "ogg": "Vorbis",
+        "opus": "Opus",
+    }
+    return ext_map.get(ext, ext.upper() if ext else "")
+
+
+def _wave_bitrate_kbps(path: Path) -> int:
+    if path.suffix.lower() not in {".wav", ".wave"}:
+        return 0
+    try:
+        with contextlib.closing(wave.open(str(path), "rb")) as audio:
+            rate = int(audio.getframerate() or 0)
+            channels = int(audio.getnchannels() or 0)
+            sampwidth = int(audio.getsampwidth() or 0)
+            if rate > 0 and channels > 0 and sampwidth > 0:
+                return int(round((rate * channels * sampwidth * 8) / 1000.0))
+    except Exception:
+        return 0
+    return 0
+
+
 def _parse_tags(path: Path):
     title = path.stem
     artist = UNKNOWN_ARTIST
@@ -161,6 +227,8 @@ def _parse_tags(path: Path):
     track_number = None
     disc_number = 1
     duration = 0.0
+    codec = ""
+    bitrate = 0
 
     if MutagenFile is not None:
         try:
@@ -179,11 +247,19 @@ def _parse_tags(path: Path):
                 track_number = _parse_int(_tag_text(tags, "tracknumber", "TRCK", "TRACKNUMBER"))
                 disc_number = _parse_int(_tag_text(tags, "discnumber", "TPOS", "DISCNUMBER")) or 1
                 duration = float(getattr(audio.info, "length", 0) or 0)
+                codec = _infer_codec(path, audio)
+                raw_bitrate = float(getattr(audio.info, "bitrate", 0) or 0)
+                if raw_bitrate > 0:
+                    bitrate = int(round(raw_bitrate / 1000.0)) if raw_bitrate > 10000 else int(round(raw_bitrate))
         except Exception:
             pass
 
     if duration <= 0:
         duration = _wave_duration(path)
+    if not codec:
+        codec = _infer_codec(path)
+    if bitrate <= 0:
+        bitrate = _wave_bitrate_kbps(path)
 
     track_artist = artist if artist != UNKNOWN_ARTIST else ""
     return {
@@ -198,6 +274,8 @@ def _parse_tags(path: Path):
         "track_number": track_number,
         "disc_number": disc_number,
         "duration": duration,
+        "codec": codec,
+        "bitrate": bitrate,
     }
 
 
@@ -417,7 +495,7 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
             conn.execute(
                 """
                 UPDATE tracks SET album_id = ?, title = ?, artist = ?, composer = ?, track_number = ?, disc_number = ?,
-                    duration_sec = ?, mtime = ?, file_size = ?
+                    duration_sec = ?, codec = ?, bitrate = ?, mtime = ?, file_size = ?
                 WHERE id = ?
                 """,
                 (
@@ -428,6 +506,8 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
                     meta["track_number"],
                     meta["disc_number"],
                     meta["duration"],
+                    meta.get("codec") or "",
+                    int(meta.get("bitrate") or 0),
                     item["mtime"],
                     item["size"],
                     prev[2],
@@ -438,8 +518,8 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
             conn.execute(
                 """
                 INSERT INTO tracks(album_id, file_path, title, artist, composer, track_number, disc_number,
-                    duration_sec, mtime, file_size)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    duration_sec, codec, bitrate, mtime, file_size)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     album_id,
@@ -450,6 +530,8 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
                     meta["track_number"],
                     meta["disc_number"],
                     meta["duration"],
+                    meta.get("codec") or "",
+                    int(meta.get("bitrate") or 0),
                     item["mtime"],
                     item["size"],
                 ),

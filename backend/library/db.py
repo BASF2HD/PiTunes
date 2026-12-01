@@ -3,7 +3,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _local = threading.local()
 _init_lock = threading.Lock()
@@ -62,6 +62,19 @@ def _migrate_schema(conn, current: int) -> None:
             pass
         conn.execute("PRAGMA user_version = 5")
         conn.commit()
+        current = 5
+    if current < 6:
+        for statement in (
+            "ALTER TABLE tracks ADD COLUMN codec TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE tracks ADD COLUMN bitrate INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                conn.execute(statement)
+            except Exception:
+                pass
+        conn.execute("PRAGMA user_version = 6")
+        conn.commit()
 
 
 def init_db() -> None:
@@ -103,6 +116,9 @@ def init_db() -> None:
                     track_number INTEGER,
                     disc_number INTEGER NOT NULL DEFAULT 1,
                     duration_sec REAL NOT NULL DEFAULT 0,
+                    codec TEXT NOT NULL DEFAULT '',
+                    bitrate INTEGER NOT NULL DEFAULT 0,
+                    play_count INTEGER NOT NULL DEFAULT 0,
                     rating INTEGER NOT NULL DEFAULT 0,
                     mtime INTEGER NOT NULL,
                     file_size INTEGER NOT NULL
