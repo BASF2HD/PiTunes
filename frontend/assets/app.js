@@ -3649,10 +3649,16 @@ function ensureTexture(index) {
 
 function ensureTextures(anchor = state.browseIndex) {
   const center = clamp(anchor, 0, Math.max(0, state.entries.length - 1));
-  const sideCount = getSideCount();
-  const start = Math.max(0, center - sideCount);
-  const end = Math.min(state.entries.length - 1, center + sideCount);
-  for (let index = start; index <= end; index += 1) ensureTexture(index);
+  const radius = getSideCount() + 4;
+  const start = Math.max(0, center - radius);
+  const end = Math.min(state.entries.length - 1, center + radius);
+  // Load center-outward so the focused cover and immediate neighbours appear first during fast scrolls.
+  for (let offset = 0; offset <= Math.max(center - start, end - center); offset += 1) {
+    const left = center - offset;
+    const right = center + offset;
+    if (left >= start) ensureTexture(left);
+    if (offset > 0 && right <= end) ensureTexture(right);
+  }
 }
 
 function syncAlbumSlides({ jump = false } = {}) {
