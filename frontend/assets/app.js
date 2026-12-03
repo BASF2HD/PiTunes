@@ -20,9 +20,10 @@ import {
   refitStage,
   getCenterCoverMetrics,
   setCoverflowOffsetY,
+  setCaptionReserveHeight,
   worldToScreenY,
   isSlideAnimating
-} from "./renderer.js?v=44";
+} from "./renderer.js?v=45";
 import { collectMusicLists } from "./music-export.js?v=1";
 import { albumReleaseIdentity, sameAlbumRelease } from "./album-identity.js?v=1";
 import { normalizeRepeatMode, nextRepeatMode, buildPlaybackOrder, playbackStep, samePlaybackQueue } from "./playback-order.js?v=1";
@@ -238,16 +239,31 @@ const state = {
   playlistDisplayMode: "album",
   playlistBrowseSort: DEFAULT_BROWSE_SORT,
   albumInfoFontScale: Number(window.localStorage.getItem("pitunes-album-info-font-scale") || 1),
-  captionFontSizes: (() => {
-    const defaults = { title: 40, artist: 25, album: 25 };
+  captionFontMode: (() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem("pitunes-caption-font-sizes") || "null");
       if (saved && typeof saved === "object") {
-        return {
-          title: Math.max(10, Math.min(80, Math.round(Number(saved.title) || defaults.title))),
-          artist: Math.max(10, Math.min(80, Math.round(Number(saved.artist) || defaults.artist))),
-          album: Math.max(10, Math.min(80, Math.round(Number(saved.album) || defaults.album))),
-        };
+        if (saved.mode === "auto") return "auto";
+        if (saved.mode === "custom") return "custom";
+        const t = Math.round(Number(saved.title) || 50);
+        const a = Math.round(Number(saved.artist) || 31);
+        const b = Math.round(Number(saved.album) || 31);
+        if ((t === 40 && a === 25 && b === 25) || (t === 50 && a === 31 && b === 31)) return "auto";
+        return "custom";
+      }
+    } catch (_error) {}
+    return "auto";
+  })(),
+  captionFontSizes: (() => {
+    const defaults = { title: 50, artist: 31, album: 31 };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("pitunes-caption-font-sizes") || "null");
+      if (saved && typeof saved === "object") {
+        const title = Math.max(10, Math.min(80, Math.round(Number(saved.title) || defaults.title)));
+        const artist = Math.max(10, Math.min(80, Math.round(Number(saved.artist) || defaults.artist)));
+        const album = Math.max(10, Math.min(80, Math.round(Number(saved.album) || defaults.album)));
+        if (saved.mode === "auto" || (title === 40 && artist === 25 && album === 25)) return { ...defaults };
+        return { title, artist, album };
       }
     } catch (_error) {}
     return defaults;
@@ -6161,18 +6177,17 @@ function renderSettingsDropdown() {
       <div class="browse-dropdown-section">
         <div class="settings-stack">
           <div class="settings-summary">
-            <span class="browse-dropdown-label">Album Information Panel Font</span>
-            <button class="settings-step-btn" type="button" data-action="caption-font-reset" ${
-              state.captionFontSizes.title === 40 &&
-              state.captionFontSizes.artist === 25 &&
-              state.captionFontSizes.album === 25 ? "disabled" : ""
-            }>Reset</button>
+            <span class="browse-dropdown-label">Album Info Font</span>
+            <button class="settings-step-btn ${state.captionFontMode === "auto" ? "is-active" : ""}" type="button" data-action="caption-font-auto" aria-pressed="${state.captionFontMode === "auto"}">${state.captionFontMode === "auto" ? "Auto" : "Auto (Reset)"}</button>
           </div>
-          ${[
-            ["title", "Title", state.captionFontSizes.title],
-            ["artist", "Artist / singer", state.captionFontSizes.artist],
-            ["album", "Album", state.captionFontSizes.album]
-          ].map(([key, label, px]) => `
+          ${(() => {
+            const activeSizes = getEffectiveCaptionFontSizes();
+            return [
+              ["title", "Title", activeSizes.title],
+              ["artist", "Artist / singer", activeSizes.artist],
+              ["album", "Album", activeSizes.album]
+            ];
+          })().map(([key, label, px]) => `
             <div class="settings-summary">
               <span class="browse-dropdown-meta">${label}</span>
               <div class="settings-stepper">
@@ -7452,13 +7467,56 @@ function getAlbumInfoFontScale() {
   return base * 1.08;
 }
 
+const DEFAULT_CAPTION_FONT_SIZES = Object.freeze({ title: 50, artist: 31, album: 31 });
+
+function getAutoCaptionFontSizes(viewW, viewH) {
+  const w = Math.max(240, Number(viewW) || el.container?.clientWidth || window.innerWidth || 1280);
+  const h = Math.max(240, Number(viewH) || el.container?.clientHeight || window.innerHeight || 720);
+  const isPortrait = h > w;
+  if (w >= 1180 && h >= 720) {
+    return { ...DEFAULT_CAPTION_FONT_SIZES };
+  }
+  if (!isPortrait && h <= 500) {
+    const t = clamp((h - 320) / 180, 0, 1);
+    return {
+      title: Math.round(16 + t * 8),
+      artist: Math.round(12 + t * 5),
+      album: Math.round(11 + t * 5),
+    };
+  }
+  if (isPortrait && w <= 767) {
+    const t = clamp((w - 320) / 220, 0, 1);
+    return {
+      title: Math.round(20 + t * 8),
+      artist: Math.round(14 + t * 5),
+      album: Math.round(13 + t * 5),
+    };
+  }
+  const tW = clamp((w - 700) / 480, 0, 1);
+  const tH = clamp((h - 500) / 220, 0, 1);
+  const t = isPortrait ? tW * 0.65 : Math.min(tW, tH);
+  return {
+    title: Math.round(28 + t * (DEFAULT_CAPTION_FONT_SIZES.title - 28)),
+    artist: Math.round(19 + t * (DEFAULT_CAPTION_FONT_SIZES.artist - 19)),
+    album: Math.round(18 + t * (DEFAULT_CAPTION_FONT_SIZES.album - 18)),
+  };
+}
+
+function getEffectiveCaptionFontSizes(viewW, viewH) {
+  return state.captionFontMode === "custom"
+    ? (state.captionFontSizes || DEFAULT_CAPTION_FONT_SIZES)
+    : getAutoCaptionFontSizes(viewW, viewH);
+}
+
 function measureAlbumInfoLayout(coverWidthPx, fontScale, options = {}) {
   const { maxHeightPx = null, allowShrink = false } = options;
   const safeWidth = Math.max(120, coverWidthPx || 0);
   const safeHeight = Math.max(10, Math.floor(maxHeightPx || 0));
+  const containerWidth = el.container?.clientWidth || window.innerWidth || 0;
+  const containerHeight = el.container?.clientHeight || window.innerHeight || 0;
   const fullscreen = isPlayerFullscreen();
-  const sizes = state.captionFontSizes || { title: 40, artist: 25, album: 25 };
-  const scaleFactor = fullscreen ? 1.08 : 1;
+  const sizes = getEffectiveCaptionFontSizes(containerWidth, containerHeight);
+  const scaleFactor = fullscreen && containerHeight >= 600 ? 1.06 : 1;
   let lineHeight = 1.15;
   let titleSize = clamp(Math.round(sizes.title * scaleFactor), 10, 80);
   let artistSize = clamp(Math.round(sizes.artist * scaleFactor), 10, 80);
@@ -7525,10 +7583,7 @@ function getAlbumInfoTypographyWidth(infoWidthPx) {
 function fitInfoPanelTypography(coverWidthPx, availableHeightPx = null) {
   const fontScale = getAlbumInfoFontScale();
   let layout = measureAlbumInfoLayout(coverWidthPx, fontScale);
-  const mayShrink = (
-    availableHeightPx != null &&
-    !isPlayerFullscreen()
-  );
+  const mayShrink = availableHeightPx != null;
   if (mayShrink && layout.height > availableHeightPx) {
     layout = measureAlbumInfoLayout(coverWidthPx, fontScale, {
       maxHeightPx: availableHeightPx,
@@ -7801,36 +7856,47 @@ function positionReflectionStack(coverBounds) {
   const textWidth = Math.max(80, getAlbumInfoTypographyWidth(infoWidthPx - actionReserve));
   el.infoPanel.style.setProperty("--info-action-size", `${actionSize}px`);
 
+  const containerHeight = el.container?.clientHeight || window.innerHeight || 0;
+  const fullscreen = isPlayerFullscreen();
+  const effectiveSizes = getEffectiveCaptionFontSizes(containerWidth, containerHeight);
+  const captionScale = fullscreen && containerHeight >= 600 ? 1.06 : 1;
+  const rawGap = clamp(Math.round(effectiveSizes.title * captionScale * 0.06), 1, 5);
+  const estimatedCaptionH =
+    Math.ceil(effectiveSizes.title * captionScale * 1.15) +
+    Math.ceil(effectiveSizes.artist * captionScale * 1.15) +
+    Math.ceil(effectiveSizes.album * captionScale * 1.15) +
+    rawGap * 2;
   const infoPanelGap = 8;
-  const infoBottomMargin = clamp(Math.round(coverHeightPx * 0.012), 4, 8);
+  const infoBottomMargin = fullscreen
+    ? Math.max(10, Math.round(containerHeight * 0.025))
+    : clamp(Math.round(coverHeightPx * 0.012), 4, 8);
+  setCaptionReserveHeight(Math.min(estimatedCaptionH, Math.max(36, Math.floor(containerHeight * 0.34))) + infoPanelGap + infoBottomMargin);
+  activeBounds = liveCover ? (getActiveCoverBounds() || activeBounds) : activeBounds;
+  stackBottomLocal = getReflectionStackBottomLocal(containerRect, activeBounds);
+
   const minInfoTop = Math.round(getInfoAnchorBottom(activeBounds) + infoPanelGap);
-  const availableInfoHeight = isPlayerFullscreen()
-    ? null
-    : Math.max(24, Math.floor(stackBottomLocal - minInfoTop - infoBottomMargin));
+  const bottomFloor = fullscreen ? Math.max(120, containerHeight - infoBottomMargin) : stackBottomLocal;
+  const availableInfoHeight = Math.max(24, Math.floor(bottomFloor - minInfoTop - infoBottomMargin));
   el.infoPanel.style.display = "";
   const infoLayout = fitInfoPanelTypography(textWidth, availableInfoHeight);
 
-  const containerHeight = el.container?.clientHeight || 0;
-  // Keep album info strictly below cover art (never overlapping the bottom edge) and above controls.
+  // Keep album info strictly below cover art and fully visible above controls/bottom edge.
   const maxVisibleInfoTop = Math.max(
-    minInfoTop,
-    Math.floor(containerHeight - infoLayout.height - infoBottomMargin)
+    0,
+    Math.floor(bottomFloor - infoLayout.height - infoBottomMargin)
   );
   const isTouchLayout = Boolean(window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches);
   let infoTop;
-  if (isPlayerFullscreen()) {
-    const reflectionSpan = Math.max(0, stackBottomLocal - minInfoTop);
-    const downShift = clamp(Math.round(reflectionSpan * 0.18), 4, 14);
+  if (fullscreen) {
+    const downShift = clamp(Math.round((bottomFloor - minInfoTop) * 0.12), 2, 10);
     infoTop = Math.min(minInfoTop + downShift, maxVisibleInfoTop);
   } else if (isTouchLayout) {
-    const maxInfoTop = Math.max(minInfoTop, Math.floor(stackBottomLocal - infoBottomMargin - infoLayout.height));
-    infoTop = Math.min(maxInfoTop, minInfoTop);
+    infoTop = Math.min(maxVisibleInfoTop, minInfoTop);
   } else {
-    const maxInfoTop = Math.max(minInfoTop, Math.floor(stackBottomLocal - infoBottomMargin - infoLayout.height));
-    const centeredOffset = Math.max(0, Math.floor((maxInfoTop - minInfoTop) * 0.35));
-    infoTop = Math.min(maxInfoTop, minInfoTop + centeredOffset);
+    const centeredOffset = Math.max(0, Math.floor((maxVisibleInfoTop - minInfoTop) * 0.35));
+    infoTop = Math.min(maxVisibleInfoTop, minInfoTop + centeredOffset);
   }
-  infoTop = clamp(infoTop, minInfoTop, maxVisibleInfoTop);
+  infoTop = Math.max(0, Math.min(infoTop, maxVisibleInfoTop));
   el.infoPanel.style.top = `${infoTop}px`;
   el.infoPanel.style.bottom = "auto";
 }
@@ -8655,7 +8721,7 @@ async function handleSettingsDropdownClick(event) {
   if (action === "font-up") setAlbumInfoFontScale(state.albumInfoFontScale + 0.1);
   if (action === "caption-font-down") setCaptionFontSize(actionButton.dataset.line, -2);
   if (action === "caption-font-up") setCaptionFontSize(actionButton.dataset.line, 2);
-  if (action === "caption-font-reset") resetCaptionFontSizes();
+  if (action === "caption-font-auto" || action === "caption-font-reset") resetCaptionFontSizes();
   if (action === "settings-picker-toggle") {
     const picker = actionButton.dataset.picker || "";
     state.settingsOpenPicker = state.settingsOpenPicker === picker ? "" : picker;
@@ -9370,21 +9436,30 @@ function setAlbumInfoFontScale(nextScale) {
 
 function setCaptionFontSize(line, deltaPx) {
   if (!["title", "artist", "album"].includes(line)) return;
-  const current = Number(state.captionFontSizes?.[line]) || 25;
+  const base = getEffectiveCaptionFontSizes();
+  const current = Number(base[line]) || 25;
+  state.captionFontMode = "custom";
   state.captionFontSizes = {
-    ...state.captionFontSizes,
+    ...base,
     [line]: clamp(Math.round(current + deltaPx), 10, 80),
   };
-  window.localStorage.setItem("pitunes-caption-font-sizes", JSON.stringify(state.captionFontSizes));
+  window.localStorage.setItem(
+    "pitunes-caption-font-sizes",
+    JSON.stringify({ mode: "custom", ...state.captionFontSizes })
+  );
   state.settingsStatus = `${line[0].toUpperCase() + line.slice(1)} font ${state.captionFontSizes[line]} px`;
   renderBrowseMenus();
   scheduleLayoutPlayer();
 }
 
 function resetCaptionFontSizes() {
-  state.captionFontSizes = { title: 40, artist: 25, album: 25 };
-  window.localStorage.setItem("pitunes-caption-font-sizes", JSON.stringify(state.captionFontSizes));
-  state.settingsStatus = "Caption font sizes reset";
+  state.captionFontMode = "auto";
+  state.captionFontSizes = { ...DEFAULT_CAPTION_FONT_SIZES };
+  window.localStorage.setItem(
+    "pitunes-caption-font-sizes",
+    JSON.stringify({ mode: "auto", ...DEFAULT_CAPTION_FONT_SIZES })
+  );
+  state.settingsStatus = "Caption font set to Auto";
   renderBrowseMenus();
   scheduleLayoutPlayer();
 }
@@ -9515,8 +9590,10 @@ function handleCoverSurfaceTap(target, clientX, clientY) {
 }
 
 function coverDragStepPx() {
-  const bounds = getActiveCoverBounds();
-  return clamp(Math.round((bounds?.width || el.container.clientWidth || 320) * 0.16), 30, 88);
+  const vw = Math.max(1, el.container?.clientWidth || window.innerWidth || 320);
+  const vh = Math.max(1, el.container?.clientHeight || window.innerHeight || 320);
+  const refSpan = Math.min(vw, Math.max(360, vh));
+  return clamp(Math.round(refSpan * 0.1), 30, 48);
 }
 
 function beginCoverDrag(source, id, target, clientX, clientY) {
@@ -9525,6 +9602,7 @@ function beginCoverDrag(source, id, target, clientX, clientY) {
   if (!isCoverInteractionTarget(target)) return false;
   if (!isCoverCanvasTarget(target) && !isPointInsideActiveCover(clientX, clientY)) return false;
   if (state.drawerOpen || state.searchOpen) return false;
+  const now = Date.now();
   state.coverDrag = {
     active: true,
     pointerId: id,
@@ -9533,6 +9611,7 @@ function beginCoverDrag(source, id, target, clientX, clientY) {
     startY: clientY,
     lastX: clientX,
     accumulatedX: 0,
+    samples: [{ x: clientX, t: now }],
     moved: false
   };
   return true;
@@ -9540,6 +9619,14 @@ function beginCoverDrag(source, id, target, clientX, clientY) {
 
 function moveCoverDrag(clientX, clientY) {
   if (!state.coverDrag.active) return false;
+  const now = Date.now();
+  if (Array.isArray(state.coverDrag.samples)) {
+    state.coverDrag.samples.push({ x: clientX, t: now });
+    const cutoff = now - 110;
+    while (state.coverDrag.samples.length > 2 && state.coverDrag.samples[0].t < cutoff) {
+      state.coverDrag.samples.shift();
+    }
+  }
   const dx = clientX - state.coverDrag.lastX;
   const totalDx = clientX - state.coverDrag.startX;
   const totalDy = clientY - state.coverDrag.startY;
@@ -9561,14 +9648,30 @@ function moveCoverDrag(clientX, clientY) {
 
 function endCoverDrag(clientX, clientY) {
   if (!state.coverDrag.active) return false;
+  const now = Date.now();
   const totalDx = clientX - state.coverDrag.startX;
   const totalDy = clientY - state.coverDrag.startY;
   const dragged = state.coverDrag.moved || Math.abs(totalDx) > 16 || Math.abs(totalDy) > 16;
   let handled = false;
 
-  if (dragged && Math.abs(totalDx) > Math.abs(totalDy) && Math.abs(state.coverDrag.accumulatedX) > coverDragStepPx() * 0.35) {
-    navigateBrowseBy(state.coverDrag.accumulatedX < 0 ? 1 : -1);
-    handled = true;
+  if (dragged && Math.abs(totalDx) > Math.abs(totalDy)) {
+    let releaseV = 0;
+    const samples = state.coverDrag.samples;
+    if (Array.isArray(samples) && samples.length >= 2) {
+      const vDt = now - samples[0].t;
+      if (vDt >= 8 && vDt <= 180) {
+        releaseV = (clientX - samples[0].x) / vDt;
+      }
+    }
+    const absV = Math.abs(releaseV);
+    if (absV >= 0.65) {
+      const momentumSteps = clamp(Math.round((absV - 0.5) * 3.6), 1, 10);
+      navigateBrowseBy((releaseV < 0 ? 1 : -1) * momentumSteps);
+      handled = true;
+    } else if (Math.abs(state.coverDrag.accumulatedX) > coverDragStepPx() * 0.35) {
+      navigateBrowseBy(state.coverDrag.accumulatedX < 0 ? 1 : -1);
+      handled = true;
+    }
   } else if (isCoverSideTapGesture(totalDx, totalDy, clientX, clientY)) {
     handled = navigateCoverFromSideTap(clientX, clientY);
   } else if (!dragged && isPointInsideActiveCover(clientX, clientY) && Date.now() >= state.suppressCoverTapUntil) {
@@ -9582,6 +9685,7 @@ function endCoverDrag(clientX, clientY) {
   state.coverDrag.active = false;
   state.coverDrag.pointerId = null;
   state.coverDrag.source = "";
+  state.coverDrag.samples = [];
   return handled || dragged;
 }
 

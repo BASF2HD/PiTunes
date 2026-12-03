@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.5] - 2026-12-03
+
+- Ported validated Apple iTunes 10.7 Cover Flow engine (`coverflow-engine.js` + `renderer.js`): exact dual-rate exponential animation (`0.4^(15·dt)` rotation, `0.7^(15·dt)` / `0.4^(15·dt)` spatial glide, 8-sample EMA `dtSmooth`), normalized `±60°` side-cover perspective (`97%` outer front height, `~66.8%` inner height, `~60%` visible side-1 width, `~13.9%` fan-out step, seamless `0 px` reflection), stack-safe outside-in painter order, bright side stacks with gentle extreme-outer-edge fade, and zero-draw idle when settled.
+- Added Dynamic (`Auto`) Album Info Font mode with automatic screen-size defaults (desktop `50/31/31 px`, tablet, mobile portrait, mobile landscape) and manual `-`/`+` override with one-click `Auto` reset.
+- Fixed mobile fullscreen album info cutoff, song drawer duration/heart spacing, landscape fast touch-swipe velocity momentum, and updated the Albums menu icon to `square-library`.
+
 ## [1.4.4] - 2026-11-15
 
 - Show the track artist on its own line under the song title, followed by album and year. Keep album artist and track artist separate.

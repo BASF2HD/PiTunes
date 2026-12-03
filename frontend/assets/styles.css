@@ -594,6 +594,8 @@ body.is-player-fullscreen .fullscreen-transport,
 .songs-col-duration,
 .song-row-duration {
     width: var(--drawer-col-duration-width);
+    min-width: var(--drawer-col-duration-width);
+    padding-right: 10px;
     text-align: right;
 }
 
@@ -603,6 +605,7 @@ body.is-player-fullscreen .fullscreen-transport,
     min-width: var(--drawer-col-actions-width);
     max-width: var(--drawer-col-actions-width);
     text-align: right;
+    white-space: nowrap;
 }
 
 .song-row-nr,
@@ -2659,6 +2662,12 @@ body.is-player-fullscreen .player-fullscreen-button,
     line-height: 1;
     font-weight: 700;
     white-space: nowrap;
+}
+
+.settings-step-btn.is-active {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.34);
+    color: #ffffff;
 }
 
 .settings-step-btn:disabled {
