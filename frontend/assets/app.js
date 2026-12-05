@@ -29,6 +29,7 @@ import { albumReleaseIdentity, sameAlbumRelease } from "./album-identity.js?v=1"
 import { normalizeRepeatMode, nextRepeatMode, buildPlaybackOrder, playbackStep, samePlaybackQueue } from "./playback-order.js?v=1";
 import { getBrowseMenuCountText } from "./browse-counts.js?v=1";
 
+const DEFAULT_CAPTION_FONT_SIZES = Object.freeze({ title: 50, artist: 31, album: 31 });
 const RENDERER_COVER_REV = 6;
 const RADIO_NO_LOGO_ASSET = "/assets/radio-no-logo.svg?v=2";
 
@@ -255,7 +256,7 @@ const state = {
     return "auto";
   })(),
   captionFontSizes: (() => {
-    const defaults = { title: 50, artist: 31, album: 31 };
+    const defaults = DEFAULT_CAPTION_FONT_SIZES;
     try {
       const saved = JSON.parse(window.localStorage.getItem("pitunes-caption-font-sizes") || "null");
       if (saved && typeof saved === "object") {
@@ -266,7 +267,7 @@ const state = {
         return { title, artist, album };
       }
     } catch (_error) {}
-    return defaults;
+    return { ...defaults };
   })(),
   artists: [],
   composers: [],
@@ -7472,8 +7473,6 @@ function getAlbumInfoFontScale() {
   if (!isPlayerFullscreen()) return base;
   return base * 1.08;
 }
-
-const DEFAULT_CAPTION_FONT_SIZES = Object.freeze({ title: 50, artist: 31, album: 31 });
 
 function getAutoCaptionFontSizes(viewW, viewH) {
   const w = Math.max(240, Number(viewW) || el.container?.clientWidth || window.innerWidth || 1280);

@@ -19,7 +19,8 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Static QEMU binaries used by the image builder are available on Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
