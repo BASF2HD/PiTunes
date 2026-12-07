@@ -23,7 +23,7 @@ import {
   setCaptionReserveHeight,
   worldToScreenY,
   isSlideAnimating
-} from "./renderer.js?v=45";
+} from "./renderer.js?v=46";
 import { collectMusicLists } from "./music-export.js?v=1";
 import { albumReleaseIdentity, sameAlbumRelease } from "./album-identity.js?v=1";
 import { normalizeRepeatMode, nextRepeatMode, buildPlaybackOrder, playbackStep, samePlaybackQueue } from "./playback-order.js?v=1";
