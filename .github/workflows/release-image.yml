@@ -25,8 +25,12 @@ jobs:
       - name: Test library and update behaviour
         run: >-
           python -m unittest tests.test_album_scanner_identity
-          tests.test_music_export_queries tests.test_userdata_playlists
-          tests.test_system_update tests.test_playback_modes -v
+          tests.test_artwork_cache tests.test_atom_hardware
+          tests.test_browser_migration tests.test_cloud_sources
+          tests.test_disk_installer tests.test_linux_equalizer
+          tests.test_music_export_queries tests.test_navidrome
+          tests.test_playback_modes tests.test_system_update
+          tests.test_userdata_playlists -v
       - name: Test browser playback and export behaviour
         run: node --test tests/*.test.mjs
 
@@ -101,7 +105,13 @@ jobs:
           - \`pitunes-arm64.img.xz\`: 64-bit image for Pi 4 and Pi 5
           - SHA-256 checksum alongside each download
 
-          Song information now shows the title, track artist, and album with year on three separate lines. The year stays visible for long album titles. Both browser playback and native MPD playback use the track artist rather than the album artist.
+          ## Highlights in ${TAG}
+          - **Validated iTunes 10.7 Cover Flow:** Exact dual-rate exponential animation, unbounded fast-scroll streaming, strictly transitive 3-tier outside-in draw order, and center-zone WebGL Z-buffer handling.
+          - **Navidrome integration:** Connect via Subsonic API, switch between All / Local / Navidrome sources, stream audio & artwork directly, and sync favourites, playlists, and radio stations.
+          - **Real-time 10-band graphic Equalizer:** Works across both Linux MPD/ALSA (\`libasound2-plugin-equal\` + \`caps Eq10X2\` with bit-direct bypass) and Browser / This Device playback (Web Audio API peaking filters with unity bypass), with 7 built-in presets, custom preset save/delete, and a quick inline On/Off toggle in the Settings menu.
+          - **Cloud & NAS read-only streaming (\`Settings → Sources\`):** Stream directly from Google Drive (\`drive.readonly\`), OneDrive (\`Files.Read offline_access\`), or NAS (SMB) using \`rclone\` + \`fuse3\` with an interactive folder browser — zero local copying.
+          - **Direct 1-click Settings menu & focused modals:** Compact Settings menu (\`Font\`, \`Library\`, \`Navidrome\`, \`Sources\`, \`Audio\`, \`Equalizer\`, \`Network\`, \`System\`) opening clean single-section modals, plus 100% default playback volume, ranked library search, and quick radio search play/save controls.
+          - **Appliance & PC hardware fixes:** HDA/ALC272 card-ID audio detection and mixer port controls, Wi-Fi PCI/rfkill/b43 diagnostics, hardened PC input stack, CPU frequency boost tuning, internal-disk installer, and accurate available-RAM reporting.
 
           Built from commit \`${GITHUB_SHA}\`.
 
