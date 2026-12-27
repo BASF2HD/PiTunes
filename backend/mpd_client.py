@@ -4,6 +4,10 @@ import threading
 from shared import ApiError, MPD_HOST, MPD_PORT, parse_mpd_lines
 
 
+class _MPDDisconnected(Exception):
+    pass
+
+
 class MPDClient:
     """Thread-safe MPD client with one persistent connection per thread."""
 
@@ -40,29 +44,36 @@ class MPDClient:
         self._local.fh = None
 
     def command(self, command):
-        try:
-            _sock, fh = self._get_socket()
-        except OSError as exc:
-            self._reset()
-            raise ApiError(502, str(exc)) from exc
-        try:
-            fh.write((command + "\n").encode("utf-8"))
-            lines = []
-            while True:
-                raw = fh.readline()
-                if not raw:
-                    raise ApiError(502, "MPD connection closed unexpectedly")
-                line = raw.decode("utf-8", errors="replace").rstrip("\n")
-                if line.startswith("ACK"):
-                    raise ApiError(502, line)
-                lines.append(line)
-                if line == "OK":
-                    return lines
-        except (OSError, ApiError) as exc:
-            self._reset()
-            if isinstance(exc, ApiError):
+        last_error = None
+        for attempt in range(2):
+            try:
+                _sock, fh = self._get_socket()
+            except OSError as exc:
+                self._reset()
+                raise ApiError(502, str(exc)) from exc
+            try:
+                fh.write((command + "\n").encode("utf-8"))
+                lines = []
+                while True:
+                    raw = fh.readline()
+                    if not raw:
+                        raise _MPDDisconnected("MPD connection closed unexpectedly")
+                    line = raw.decode("utf-8", errors="replace").rstrip("\n")
+                    if line.startswith("ACK"):
+                        raise ApiError(502, line)
+                    lines.append(line)
+                    if line == "OK":
+                        return lines
+            except ApiError:
+                self._reset()
                 raise
-            raise ApiError(502, str(exc)) from exc
+            except (OSError, _MPDDisconnected) as exc:
+                self._reset()
+                last_error = exc
+                if attempt == 0:
+                    continue
+                raise ApiError(502, str(exc)) from exc
+        raise ApiError(502, str(last_error))
 
     def entries(self, command):
         return parse_mpd_lines(self.command(command))
@@ -76,42 +87,49 @@ class MPDClient:
         return result
 
     def binary(self, command):
-        try:
-            _sock, fh = self._get_socket()
-        except OSError as exc:
-            self._reset()
-            raise ApiError(502, str(exc)) from exc
-        try:
-            fh.write((command + "\n").encode("utf-8"))
-            metadata = {}
-            chunks = []
-            while True:
-                raw = fh.readline()
-                if not raw:
-                    raise ApiError(502, "MPD connection closed unexpectedly")
-                line = raw.decode("utf-8", errors="replace").rstrip("\n")
-                if line.startswith("ACK"):
-                    raise ApiError(404, line)
-                if line == "OK":
-                    break
-                if ": " not in line:
-                    continue
-                key, value = line.split(": ", 1)
-                if key == "binary":
-                    size = int(value)
-                    data = fh.read(size)
-                    chunks.append(data)
-                    fh.read(1)
-                else:
-                    metadata[key] = value
-            if not chunks:
-                raise ApiError(404, "No artwork returned by MPD")
-            return b"".join(chunks), metadata
-        except (OSError, ApiError) as exc:
-            self._reset()
-            if isinstance(exc, ApiError):
+        last_error = None
+        for attempt in range(2):
+            try:
+                _sock, fh = self._get_socket()
+            except OSError as exc:
+                self._reset()
+                raise ApiError(502, str(exc)) from exc
+            try:
+                fh.write((command + "\n").encode("utf-8"))
+                metadata = {}
+                chunks = []
+                while True:
+                    raw = fh.readline()
+                    if not raw:
+                        raise _MPDDisconnected("MPD connection closed unexpectedly")
+                    line = raw.decode("utf-8", errors="replace").rstrip("\n")
+                    if line.startswith("ACK"):
+                        raise ApiError(404, line)
+                    if line == "OK":
+                        break
+                    if ": " not in line:
+                        continue
+                    key, value = line.split(": ", 1)
+                    if key == "binary":
+                        size = int(value)
+                        data = fh.read(size)
+                        chunks.append(data)
+                        fh.read(1)
+                    else:
+                        metadata[key] = value
+                if not chunks:
+                    raise ApiError(404, "No artwork returned by MPD")
+                return b"".join(chunks), metadata
+            except ApiError:
+                self._reset()
                 raise
-            raise ApiError(502, str(exc)) from exc
+            except (OSError, _MPDDisconnected) as exc:
+                self._reset()
+                last_error = exc
+                if attempt == 0:
+                    continue
+                raise ApiError(502, str(exc)) from exc
+        raise ApiError(502, str(last_error))
 
 
 mpd = MPDClient()

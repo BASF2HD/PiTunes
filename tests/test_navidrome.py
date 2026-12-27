@@ -301,6 +301,80 @@ class NavidromeBackendTest(unittest.TestCase):
         self.assertEqual({p["name"] for p in self.userdata.list_playlists()}, {"Local Mix"})
         self.assertFalse(any(s["id"] == "navidrome:rad-1" for s in self.userdata.list_radio_stations("all")))
 
+    def test_progressive_sync_commits_albums_before_get_album_and_supports_on_demand_tracks(self):
+        observed_before_get_album = []
+        on_demand_tracks_loaded = []
+        get_album_calls = 0
+
+        def fake_subsonic(base_url, username, password, endpoint, extra=None, timeout=15):
+            nonlocal get_album_calls
+            if endpoint == "ping":
+                return {"status": "ok", "serverVersion": "0.53.0", "type": "navidrome"}
+            if endpoint == "getAlbumList2":
+                offset = int((extra or {}).get("offset", 0))
+                if offset > 0:
+                    return {"status": "ok", "albumList2": {"album": []}}
+                return {
+                    "status": "ok",
+                    "albumList2": {
+                        "album": [
+                            {
+                                "id": "nav-fast-1",
+                                "name": "Instant Cover Album",
+                                "artist": "Stream Artist",
+                                "year": 2025,
+                                "coverArt": "al-fast-1",
+                                "songCount": 2,
+                                "duration": 420,
+                            }
+                        ]
+                    },
+                }
+            if endpoint == "getAlbum":
+                get_album_calls += 1
+                if get_album_calls == 1:
+                    # Before the first getAlbum response returns, the album cover MUST already be in SQLite!
+                    albums_now = self.queries.list_albums(0, 50)["albums"]
+                    observed_before_get_album.extend(albums_now)
+                    # Clicking that album right now triggers on-demand track fetch via ensure_album_tracks
+                    if albums_now:
+                        loaded = self.navidrome.ensure_album_tracks(int(albums_now[0]["id"]))
+                        on_demand_tracks_loaded.append((loaded, len(self.queries.album_tracks(int(albums_now[0]["id"]))["tracks"])))
+                return {
+                    "status": "ok",
+                    "album": {
+                        "id": "nav-fast-1",
+                        "name": "Instant Cover Album",
+                        "artist": "Stream Artist",
+                        "year": 2025,
+                        "coverArt": "al-fast-1",
+                        "song": [
+                            {"id": "s-fast-1", "title": "Track One", "artist": "Stream Artist", "track": 1, "duration": 200},
+                            {"id": "s-fast-2", "title": "Track Two", "artist": "Stream Artist", "track": 2, "duration": 220},
+                        ],
+                    },
+                }
+            if endpoint == "getStarred2":
+                return {"status": "ok", "starred2": {}}
+            if endpoint == "getPlaylists":
+                return {"status": "ok", "playlists": {}}
+            if endpoint == "getInternetRadioStations":
+                return {"status": "ok", "internetRadioStations": {}}
+            raise AssertionError(f"Unexpected endpoint {endpoint}")
+
+        with mock.patch.object(self.navidrome, "subsonic_request", side_effect=fake_subsonic):
+            st = self.navidrome.connect_server(
+                "http://127.0.0.1:4533/", "alice", "secret", source_mode="navidrome", blocking_sync=True
+            )
+
+        self.assertEqual(len(observed_before_get_album), 1)
+        self.assertEqual(observed_before_get_album[0]["title"], "Instant Cover Album")
+        self.assertEqual(on_demand_tracks_loaded, [(True, 2)])
+        self.assertEqual(st["albumCount"], 1)
+        self.assertEqual(st["trackCount"], 2)
+        self.assertEqual(st["syncedAlbums"], 1)
+        self.assertEqual(st["totalAlbums"], 1)
+
     def test_mpd_add_uri_resolves_navidrome_tracks_to_loopback_proxy(self):
         import playback
 

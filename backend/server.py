@@ -450,11 +450,19 @@ def compat_albums(query):
 def compat_album_tracks(album_id):
     if use_library():
         raw = str(album_id or "")
+        target_id = None
         if raw.isdigit():
-            return lib_queries.album_tracks(int(raw))
-        item = lib_queries.album_by_title(compat_album_name(raw))
-        if item:
-            return lib_queries.album_tracks(int(item["id"]))
+            target_id = int(raw)
+        else:
+            item = lib_queries.album_by_title(compat_album_name(raw))
+            if item:
+                target_id = int(item["id"])
+        if target_id is not None:
+            result = lib_queries.album_tracks(target_id)
+            if not result.get("tracks") and lib_navidrome:
+                if lib_navidrome.ensure_album_tracks(target_id):
+                    result = lib_queries.album_tracks(target_id)
+            return result
     if not selected_music_available():
         return {"tracks": []}
     album = compat_album_name(album_id)
@@ -1673,6 +1681,7 @@ def get_art_file(query, *, warming=False):
                 return thumb_from_bytes(raw_bytes, album_cache_key, max_px)
             if warming:
                 return None
+            return virtual_cover_file(album_title, album_artist, max_px, "")
         if art_source:
             candidate = Path(art_source)
             if candidate.is_absolute() and candidate.is_file():
@@ -1717,7 +1726,7 @@ def rebuild_art_cache():
         return {"ok": False, "message": "Library cache empty; run rescan first."}
     prefer_folder = False
     conn = lib_queries.get_connection()
-    rows = conn.execute("SELECT id FROM albums").fetchall()
+    rows = conn.execute("SELECT id FROM albums WHERE COALESCE(source, 'local') != 'navidrome'").fetchall()
     for row in rows:
         from library.scanner import _resolve_art_for_album
 
@@ -1786,6 +1795,11 @@ def _mpd_add_uri(uri):
     uri = _normalize_mpd_uri(uri)
     if not uri:
         raise ApiError(400, "MPD queue entry is empty")
+
+    if uri.startswith("navidrome:"):
+        stream_uri = f"http://127.0.0.1:{LISTEN_PORT}/api/navidrome/stream?id={quote(uri[len('navidrome:'):].strip())}"
+        mpd.command("add " + mpd_quote(stream_uri))
+        return stream_uri
 
     if uri.startswith("http://") or uri.startswith("https://"):
         mpd.command("add " + mpd_quote(uri))

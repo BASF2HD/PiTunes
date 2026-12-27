@@ -321,8 +321,10 @@ def apply_startup_equalizer(mpd_client: Any) -> None:
         return
     with _lock:
         state = _load_state_unlocked()
-        _apply_alsa_bands(state["bands"], state["preamp"], state["enabled"])
-        _switch_mpd_output(mpd_client, state["enabled"])
+        if not state["enabled"]:
+            return
+        _apply_alsa_bands(state["bands"], state["preamp"], True)
+        _switch_mpd_output(mpd_client, True)
 
 
 def update_equalizer(body: dict[str, Any], mpd_client: Any) -> dict[str, Any]:

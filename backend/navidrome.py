@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -40,6 +41,9 @@ _runtime_state: dict[str, Any] = {
     "lastSync": 0,
     "error": "",
     "serverVersion": "",
+    "syncPhase": "",
+    "syncedAlbums": 0,
+    "totalAlbums": 0,
 }
 _sync_generation = 0
 _db_album_to_nav_ids: dict[str, list[str]] = {}
@@ -245,18 +249,292 @@ def _rebuild_search_fts(conn) -> None:
     )
 
 
+def _album_meta_from_obj(album_obj: dict[str, Any], nav_album_id: str) -> dict[str, Any]:
+    title = str(album_obj.get("name") or album_obj.get("title") or "Unknown Album").strip()
+    artist_name = str(album_obj.get("artist") or "Unknown Artist").strip()
+    year_val = album_obj.get("year")
+    try:
+        year = int(year_val) if year_val not in (None, "", 0, "0") else None
+    except (TypeError, ValueError):
+        year = None
+    genre = str(album_obj.get("genre") or "").strip()
+    cover_art = str(album_obj.get("coverArt") or nav_album_id).strip()
+    try:
+        song_count = int(album_obj.get("songCount") or 0)
+    except (TypeError, ValueError):
+        song_count = 0
+    try:
+        duration = float(album_obj.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    norm_title = title.casefold().strip()
+    if norm_title and norm_title != "unknown album":
+        remote_key = f"grp:{norm_title}|{year or 0}"
+    else:
+        remote_key = nav_album_id
+    return {
+        "nav_album_id": nav_album_id,
+        "remote_key": remote_key,
+        "title": title,
+        "artist": artist_name,
+        "year": year,
+        "genre": genre,
+        "cover_art": cover_art,
+        "song_count": song_count,
+        "duration": duration,
+    }
+
+
+def _upsert_navidrome_album(conn, entry: dict[str, Any], now: int) -> int:
+    title = entry["title"]
+    artist_name = entry["artist"]
+    year = entry["year"]
+    genre = entry["genre"]
+    cover_art = entry["cover_art"]
+    art_path = f"navidrome:{cover_art}" if cover_art else ""
+    remote_key = entry["remote_id"]
+    track_count = int(entry.get("song_count") or 0)
+    total_duration = float(entry.get("duration") or 0.0)
+
+    artist_id = _get_or_create_artist(conn, artist_name)
+    existing_album = conn.execute(
+        "SELECT id, track_count, duration_sec FROM albums WHERE source = 'navidrome' AND remote_id = ?",
+        (remote_key,),
+    ).fetchone()
+    if existing_album:
+        db_album_id = int(existing_album["id"])
+        eff_count = track_count if track_count > 0 else int(existing_album["track_count"] or 0)
+        eff_dur = total_duration if total_duration > 0 else float(existing_album["duration_sec"] or 0.0)
+        conn.execute(
+            """
+            UPDATE albums
+            SET title = ?, artist_id = ?, album_artist_id = ?, year = ?, genre = ?,
+                track_count = ?, duration_sec = ?, art_path = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (title, artist_id, artist_id, year, genre, eff_count, eff_dur, art_path, now, db_album_id),
+        )
+        return db_album_id
+
+    cur = conn.execute(
+        """
+        INSERT INTO albums(
+            title, artist_id, album_artist_id, year, genre, rating,
+            track_count, duration_sec, art_path, art_mtime, updated_at, source, remote_id
+        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'navidrome', ?)
+        """,
+        (title, artist_id, artist_id, year, genre, track_count, total_duration, art_path, now, now, remote_key),
+    )
+    return int(cur.lastrowid)
+
+
+def _upsert_navidrome_songs(
+    conn,
+    db_album_id: int,
+    fallback_artist: str,
+    songs: list[dict[str, Any]],
+    now: int,
+    genre: str = "",
+    art_path: str = "",
+) -> set[str]:
+    inserted_uris: set[str] = set()
+    for idx, song in enumerate(songs, start=1):
+        nav_song_id = str(song.get("id") or "").strip()
+        if not nav_song_id:
+            continue
+        file_uri = f"navidrome:{nav_song_id}"
+        inserted_uris.add(file_uri)
+        track_title = str(song.get("title") or "Unknown Track").strip()
+        track_artist = str(song.get("artist") or fallback_artist).strip()
+        track_no = song.get("track")
+        try:
+            track_no = int(track_no) if track_no is not None else idx
+        except (TypeError, ValueError):
+            track_no = idx
+        disc_no = song.get("discNumber")
+        try:
+            disc_no = int(disc_no) if disc_no is not None else 1
+        except (TypeError, ValueError):
+            disc_no = 1
+        try:
+            duration = float(song.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        try:
+            file_size = int(song.get("size") or 0)
+        except (TypeError, ValueError):
+            file_size = 0
+        suffix = str(song.get("suffix") or "").strip().upper()
+        try:
+            bitrate = int(song.get("bitRate") or 0)
+        except (TypeError, ValueError):
+            bitrate = 0
+
+        conn.execute(
+            """
+            INSERT INTO tracks(
+                album_id, file_path, title, artist, composer, track_number, disc_number,
+                duration_sec, codec, bitrate, rating, mtime, file_size, source, remote_id
+            ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, 0, ?, ?, 'navidrome', ?)
+            ON CONFLICT(file_path) DO UPDATE SET
+                album_id = excluded.album_id,
+                title = excluded.title,
+                artist = excluded.artist,
+                track_number = excluded.track_number,
+                disc_number = excluded.disc_number,
+                duration_sec = excluded.duration_sec,
+                codec = excluded.codec,
+                bitrate = excluded.bitrate,
+                mtime = excluded.mtime,
+                file_size = excluded.file_size,
+                source = 'navidrome',
+                remote_id = excluded.remote_id
+            """,
+            (db_album_id, file_uri, track_title, track_artist, track_no, disc_no, duration, suffix, bitrate, now, file_size, nav_song_id),
+        )
+
+    totals = conn.execute(
+        "SELECT COUNT(*) AS c, COALESCE(SUM(duration_sec), 0) AS d FROM tracks WHERE album_id = ?",
+        (db_album_id,),
+    ).fetchone()
+    updates = ["track_count = ?", "duration_sec = ?", "updated_at = ?"]
+    params: list[Any] = [int(totals["c"] or 0), float(totals["d"] or 0.0), now]
+    if genre:
+        updates.append("genre = CASE WHEN COALESCE(genre, '') = '' THEN ? ELSE genre END")
+        params.append(genre)
+    if art_path:
+        updates.append("art_path = CASE WHEN COALESCE(art_path, '') = '' THEN ? ELSE art_path END")
+        params.append(art_path)
+    params.append(db_album_id)
+    conn.execute(f"UPDATE albums SET {', '.join(updates)} WHERE id = ?", params)
+    return inserted_uris
+
+
+def ensure_album_tracks(db_album_id: int) -> bool:
+    """Fetch tracks on-demand if a Navidrome album is opened before background track sync reaches it."""
+    cfg = load_config()
+    if not cfg["url"] or not cfg["username"] or not cfg["password"]:
+        return False
+    init_db()
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT id, title, year, remote_id, art_path, source FROM albums WHERE id = ?",
+        (int(db_album_id),),
+    ).fetchone()
+    if not row or row["source"] != "navidrome":
+        return False
+    existing = conn.execute(
+        "SELECT 1 FROM tracks WHERE album_id = ? LIMIT 1",
+        (int(db_album_id),),
+    ).fetchone()
+    if existing:
+        return False
+
+    with _state_lock:
+        nav_ids = list(_db_album_to_nav_ids.get(str(db_album_id), []))
+
+    if not nav_ids:
+        remote_id = str(row["remote_id"] or "").strip()
+        if remote_id and not remote_id.startswith("grp:"):
+            nav_ids = [remote_id]
+        else:
+            try:
+                sub = subsonic_request(
+                    cfg["url"],
+                    cfg["username"],
+                    cfg["password"],
+                    "search3",
+                    {"query": row["title"], "artistCount": 0, "albumCount": 25, "songCount": 0},
+                    timeout=10,
+                )
+                matches = (sub.get("searchResult3") or {}).get("album") or []
+                if isinstance(matches, dict):
+                    matches = [matches]
+                norm_target = str(row["title"] or "").casefold().strip()
+                target_year = row["year"]
+                for item in matches:
+                    item_title = str(item.get("name") or item.get("title") or "").casefold().strip()
+                    item_year_raw = item.get("year")
+                    try:
+                        item_year = int(item_year_raw) if item_year_raw not in (None, "", 0, "0") else None
+                    except (TypeError, ValueError):
+                        item_year = None
+                    if item_title == norm_target and (target_year is None or item_year == target_year):
+                        nid = str(item.get("id") or "").strip()
+                        if nid and nid not in nav_ids:
+                            nav_ids.append(nid)
+            except Exception:
+                pass
+
+    if not nav_ids:
+        return False
+
+    fetched_songs: list[dict[str, Any]] = []
+    artist_names: set[str] = set()
+    last_artist = "Unknown Artist"
+    genre_found = ""
+    cover_found = ""
+    for nid in nav_ids:
+        try:
+            detail_sub = subsonic_request(
+                cfg["url"], cfg["username"], cfg["password"], "getAlbum", {"id": nid}, timeout=15
+            )
+            album_obj = detail_sub.get("album") or {}
+        except Exception:
+            continue
+        a_name = str(album_obj.get("artist") or "").strip()
+        if a_name:
+            artist_names.add(a_name.casefold())
+            last_artist = a_name
+        if not genre_found and album_obj.get("genre"):
+            genre_found = str(album_obj.get("genre") or "").strip()
+        if not cover_found and album_obj.get("coverArt"):
+            cover_found = str(album_obj.get("coverArt") or "").strip()
+        songs = album_obj.get("song") or []
+        if isinstance(songs, dict):
+            songs = [songs]
+        fetched_songs.extend(songs)
+
+    if not fetched_songs:
+        return False
+
+    now = int(time.time())
+    fallback_artist = "Various Artists" if len(artist_names) > 1 else last_artist
+    art_path = f"navidrome:{cover_found}" if cover_found else ""
+    try:
+        _upsert_navidrome_songs(conn, int(db_album_id), fallback_artist, fetched_songs, now, genre=genre_found, art_path=art_path)
+        conn.commit()
+    except Exception:
+        return False
+    return True
+
+
 def _sync_worker(generation: int) -> None:
     cfg = load_config()
     if not cfg["url"] or not cfg["username"] or not cfg["password"]:
         with _state_lock:
             _runtime_state["syncing"] = False
             _runtime_state["connected"] = False
+            _runtime_state["syncPhase"] = ""
         return
 
     with _sync_lock:
         try:
             init_db()
-            albums_remote: list[dict[str, Any]] = []
+            conn = get_connection()
+            now = int(time.time())
+            with _state_lock:
+                _runtime_state["syncPhase"] = "albums"
+                _runtime_state["syncedAlbums"] = 0
+                _runtime_state["totalAlbums"] = 0
+
+            grouped: dict[str, dict[str, Any]] = {}
+            group_order: list[str] = []
+            nav_album_to_db_id: dict[str, str] = {}
+            seen_album_ids: set[str] = set()
+            revision_written = False
+
+            # Phase 1: stream getAlbumList2 pages and commit album covers immediately
             offset = 0
             page_size = 500
             while True:
@@ -275,198 +553,189 @@ def _sync_worker(generation: int) -> None:
                     batch = [batch]
                 if not batch:
                     break
-                albums_remote.extend(batch)
+
+                pending_commits = 0
+                for album_summary in batch:
+                    if generation != _sync_generation:
+                        return
+                    nav_album_id = str(album_summary.get("id") or "").strip()
+                    if not nav_album_id:
+                        continue
+                    meta = _album_meta_from_obj(album_summary, nav_album_id)
+                    remote_key = meta["remote_key"]
+                    if remote_key not in grouped:
+                        grouped[remote_key] = {
+                            "remote_id": remote_key,
+                            "title": meta["title"],
+                            "artist": meta["artist"],
+                            "artists": {meta["artist"].casefold()},
+                            "nav_album_ids": [nav_album_id],
+                            "year": meta["year"],
+                            "genre": meta["genre"],
+                            "cover_art": meta["cover_art"],
+                            "song_count": meta["song_count"],
+                            "duration": meta["duration"],
+                            "db_album_id": 0,
+                        }
+                        group_order.append(remote_key)
+                    else:
+                        entry = grouped[remote_key]
+                        entry["artists"].add(meta["artist"].casefold())
+                        if nav_album_id not in entry["nav_album_ids"]:
+                            entry["nav_album_ids"].append(nav_album_id)
+                        if len(entry["artists"]) > 1:
+                            entry["artist"] = "Various Artists"
+                        if not entry["genre"] and meta["genre"]:
+                            entry["genre"] = meta["genre"]
+                        if not entry["cover_art"] and meta["cover_art"]:
+                            entry["cover_art"] = meta["cover_art"]
+                        entry["song_count"] += meta["song_count"]
+                        entry["duration"] += meta["duration"]
+
+                    entry = grouped[remote_key]
+                    db_album_id = _upsert_navidrome_album(conn, entry, now)
+                    entry["db_album_id"] = db_album_id
+                    seen_album_ids.add(remote_key)
+                    for nid in entry["nav_album_ids"]:
+                        nav_album_to_db_id[nid] = str(db_album_id)
+                    with _state_lock:
+                        _db_album_to_nav_ids[str(db_album_id)] = list(entry["nav_album_ids"])
+                        _runtime_state["totalAlbums"] = len(group_order)
+                        _runtime_state["connected"] = True
+
+                    pending_commits += 1
+                    if pending_commits >= 25:
+                        if not revision_written:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO app_settings(key, value, updated_at) VALUES ('library_revision', ?, ?)",
+                                (str(now), now),
+                            )
+                            revision_written = True
+                        conn.commit()
+                        pending_commits = 0
+
+                if pending_commits > 0 or not revision_written:
+                    if not revision_written:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO app_settings(key, value, updated_at) VALUES ('library_revision', ?, ?)",
+                            (str(now), now),
+                        )
+                        revision_written = True
+                    conn.commit()
+
                 if len(batch) < page_size:
                     break
                 offset += len(batch)
 
-            now = int(time.time())
-            conn = get_connection()
-            seen_album_ids: set[str] = set()
+            # Remove albums no longer present on server and index album titles for immediate search
+            existing_nav_albums = conn.execute(
+                "SELECT id, remote_id FROM albums WHERE source = 'navidrome'"
+            ).fetchall()
+            for row in existing_nav_albums:
+                if row["remote_id"] not in seen_album_ids:
+                    conn.execute("DELETE FROM albums WHERE id = ?", (row["id"],))
+            _rebuild_search_fts(conn)
+            conn.commit()
+
+            # Phase 2: fetch tracks concurrently in bounded batches and commit progressively
+            with _state_lock:
+                _runtime_state["syncPhase"] = "tracks"
+                _runtime_state["totalAlbums"] = len(group_order)
+                _runtime_state["syncedAlbums"] = 0
+
             seen_track_files: set[str] = set()
 
-            grouped: dict[str, dict[str, Any]] = {}
-            group_order: list[str] = []
-
-            for album_summary in albums_remote:
+            def _fetch_group_tracks(remote_key: str) -> tuple[str, list[dict[str, Any]], str, str, bool]:
                 if generation != _sync_generation:
-                    return
-                nav_album_id = str(album_summary.get("id") or "").strip()
-                if not nav_album_id:
-                    continue
-                try:
-                    detail_sub = subsonic_request(
-                        cfg["url"],
-                        cfg["username"],
-                        cfg["password"],
-                        "getAlbum",
-                        {"id": nav_album_id},
-                        timeout=15,
-                    )
-                    album_obj = detail_sub.get("album") or album_summary
-                except Exception:
-                    album_obj = album_summary
-
-                songs = album_obj.get("song") or []
-                if isinstance(songs, dict):
-                    songs = [songs]
-                if not songs:
-                    continue
-
-                title = str(album_obj.get("name") or album_obj.get("title") or "Unknown Album").strip()
-                artist_name = str(album_obj.get("artist") or "Unknown Artist").strip()
-                year_val = album_obj.get("year")
-                try:
-                    year = int(year_val) if year_val not in (None, "", 0, "0") else None
-                except (TypeError, ValueError):
-                    year = None
-                genre = str(album_obj.get("genre") or "").strip()
-                cover_art = str(album_obj.get("coverArt") or nav_album_id).strip()
-
-                norm_title = title.casefold().strip()
-                if norm_title and norm_title != "unknown album":
-                    remote_key = f"grp:{norm_title}|{year or 0}"
-                else:
-                    remote_key = nav_album_id
-
-                if remote_key not in grouped:
-                    grouped[remote_key] = {
-                        "remote_id": remote_key,
-                        "title": title,
-                        "artist": artist_name,
-                        "artists": {artist_name.casefold()},
-                        "nav_album_ids": [nav_album_id],
-                        "year": year,
-                        "genre": genre,
-                        "cover_art": cover_art,
-                        "songs": list(songs),
-                    }
-                    group_order.append(remote_key)
-                else:
-                    entry = grouped[remote_key]
-                    entry["artists"].add(artist_name.casefold())
-                    if nav_album_id not in entry["nav_album_ids"]:
-                        entry["nav_album_ids"].append(nav_album_id)
-                    if len(entry["artists"]) > 1:
-                        entry["artist"] = "Various Artists"
-                    if not entry["genre"] and genre:
-                        entry["genre"] = genre
-                    if not entry["cover_art"] and cover_art:
-                        entry["cover_art"] = cover_art
-                    entry["songs"].extend(songs)
-
-            nav_album_to_db_id: dict[str, str] = {}
-            new_db_to_nav_ids: dict[str, list[str]] = {}
-
-            for remote_key in group_order:
-                if generation != _sync_generation:
-                    return
+                    return remote_key, [], "", "", False
                 entry = grouped[remote_key]
-                title = entry["title"]
-                artist_name = entry["artist"]
-                year = entry["year"]
-                genre = entry["genre"]
-                cover_art = entry["cover_art"]
-                songs = entry["songs"]
-                art_path = f"navidrome:{cover_art}" if cover_art else ""
-                seen_album_ids.add(remote_key)
-
-                artist_id = _get_or_create_artist(conn, artist_name)
-                existing_album = conn.execute(
-                    "SELECT id FROM albums WHERE source = 'navidrome' AND remote_id = ?",
-                    (remote_key,),
-                ).fetchone()
-
-                total_duration = 0.0
-                for s in songs:
-                    try:
-                        total_duration += float(s.get("duration") or 0)
-                    except (TypeError, ValueError):
-                        pass
-
-                if existing_album:
-                    db_album_id = int(existing_album["id"])
-                    conn.execute(
-                        """
-                        UPDATE albums
-                        SET title = ?, artist_id = ?, album_artist_id = ?, year = ?, genre = ?,
-                            track_count = ?, duration_sec = ?, art_path = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (title, artist_id, artist_id, year, genre, len(songs), total_duration, art_path, now, db_album_id),
-                    )
-                else:
-                    cur = conn.execute(
-                        """
-                        INSERT INTO albums(
-                            title, artist_id, album_artist_id, year, genre, rating,
-                            track_count, duration_sec, art_path, art_mtime, updated_at, source, remote_id
-                        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'navidrome', ?)
-                        """,
-                        (title, artist_id, artist_id, year, genre, len(songs), total_duration, art_path, now, now, remote_key),
-                    )
-                    db_album_id = int(cur.lastrowid)
-
+                songs_all: list[dict[str, Any]] = []
+                genre_found = entry["genre"]
+                cover_found = entry["cover_art"]
+                any_ok = False
                 for nid in entry["nav_album_ids"]:
-                    nav_album_to_db_id[nid] = str(db_album_id)
-                new_db_to_nav_ids[str(db_album_id)] = list(entry["nav_album_ids"])
-
-                for idx, song in enumerate(songs, start=1):
-                    nav_song_id = str(song.get("id") or "").strip()
-                    if not nav_song_id:
+                    if generation != _sync_generation:
+                        return remote_key, [], genre_found, cover_found, False
+                    try:
+                        detail_sub = subsonic_request(
+                            cfg["url"],
+                            cfg["username"],
+                            cfg["password"],
+                            "getAlbum",
+                            {"id": nid},
+                            timeout=15,
+                        )
+                        album_obj = detail_sub.get("album") or {}
+                        any_ok = True
+                    except Exception:
                         continue
-                    file_uri = f"navidrome:{nav_song_id}"
-                    seen_track_files.add(file_uri)
-                    track_title = str(song.get("title") or "Unknown Track").strip()
-                    track_artist = str(song.get("artist") or artist_name).strip()
-                    track_no = song.get("track")
-                    try:
-                        track_no = int(track_no) if track_no is not None else idx
-                    except (TypeError, ValueError):
-                        track_no = idx
-                    disc_no = song.get("discNumber")
-                    try:
-                        disc_no = int(disc_no) if disc_no is not None else 1
-                    except (TypeError, ValueError):
-                        disc_no = 1
-                    try:
-                        duration = float(song.get("duration") or 0)
-                    except (TypeError, ValueError):
-                        duration = 0.0
-                    try:
-                        file_size = int(song.get("size") or 0)
-                    except (TypeError, ValueError):
-                        file_size = 0
-                    suffix = str(song.get("suffix") or "").strip().upper()
-                    try:
-                        bitrate = int(song.get("bitRate") or 0)
-                    except (TypeError, ValueError):
-                        bitrate = 0
+                    if not genre_found and album_obj.get("genre"):
+                        genre_found = str(album_obj.get("genre") or "").strip()
+                    if not cover_found and album_obj.get("coverArt"):
+                        cover_found = str(album_obj.get("coverArt") or "").strip()
+                    songs = album_obj.get("song") or []
+                    if isinstance(songs, dict):
+                        songs = [songs]
+                    songs_all.extend(songs)
+                return remote_key, songs_all, genre_found, cover_found, any_ok
 
-                    conn.execute(
-                        """
-                        INSERT INTO tracks(
-                            album_id, file_path, title, artist, composer, track_number, disc_number,
-                            duration_sec, codec, bitrate, rating, mtime, file_size, source, remote_id
-                        ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, 0, ?, ?, 'navidrome', ?)
-                        ON CONFLICT(file_path) DO UPDATE SET
-                            album_id = excluded.album_id,
-                            title = excluded.title,
-                            artist = excluded.artist,
-                            track_number = excluded.track_number,
-                            disc_number = excluded.disc_number,
-                            duration_sec = excluded.duration_sec,
-                            codec = excluded.codec,
-                            bitrate = excluded.bitrate,
-                            mtime = excluded.mtime,
-                            file_size = excluded.file_size,
-                            source = 'navidrome',
-                            remote_id = excluded.remote_id
-                        """,
-                        (db_album_id, file_uri, track_title, track_artist, track_no, disc_no, duration, suffix, bitrate, now, file_size, nav_song_id),
-                    )
+            if group_order:
+                pending_track_commits = 0
+                synced_count = 0
+                max_workers = min(6, len(group_order))
+                with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="nav-tracks") as pool:
+                    for chunk_start in range(0, len(group_order), 24):
+                        if generation != _sync_generation:
+                            return
+                        chunk_keys = group_order[chunk_start:chunk_start + 24]
+                        futures = [pool.submit(_fetch_group_tracks, rk) for rk in chunk_keys]
+                        for fut in as_completed(futures):
+                            if generation != _sync_generation:
+                                return
+                            remote_key, songs, genre_found, cover_found, any_ok = fut.result()
+                            entry = grouped[remote_key]
+                            db_album_id = int(entry["db_album_id"])
+                            if songs:
+                                if genre_found and not entry["genre"]:
+                                    entry["genre"] = genre_found
+                                if cover_found and not entry["cover_art"]:
+                                    entry["cover_art"] = cover_found
+                                art_path = f"navidrome:{entry['cover_art']}" if entry["cover_art"] else ""
+                                uris = _upsert_navidrome_songs(
+                                    conn,
+                                    db_album_id,
+                                    entry["artist"],
+                                    songs,
+                                    now,
+                                    genre=entry["genre"],
+                                    art_path=art_path,
+                                )
+                                seen_track_files.update(uris)
+                            elif any_ok:
+                                existing_tr = conn.execute(
+                                    "SELECT 1 FROM tracks WHERE album_id = ? LIMIT 1",
+                                    (db_album_id,),
+                                ).fetchone()
+                                if not existing_tr:
+                                    conn.execute("DELETE FROM albums WHERE id = ?", (db_album_id,))
+                                    seen_album_ids.discard(remote_key)
+                            else:
+                                for tr_row in conn.execute(
+                                    "SELECT file_path FROM tracks WHERE album_id = ?",
+                                    (db_album_id,),
+                                ).fetchall():
+                                    seen_track_files.add(tr_row["file_path"])
 
-                conn.commit()
+                            synced_count += 1
+                            pending_track_commits += 1
+                            with _state_lock:
+                                _runtime_state["syncedAlbums"] = synced_count
+                            if pending_track_commits >= 10:
+                                conn.commit()
+                                pending_track_commits = 0
+                        if pending_track_commits > 0:
+                            conn.commit()
+                            pending_track_commits = 0
 
             # Remove stale Navidrome rows that no longer exist on the server
             existing_nav_tracks = conn.execute(
@@ -487,15 +756,17 @@ def _sync_worker(generation: int) -> None:
                 "DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM albums WHERE artist_id IS NOT NULL)"
             )
             _rebuild_search_fts(conn)
-            conn.execute(
-                "INSERT OR REPLACE INTO app_settings(key, value, updated_at) VALUES ('library_revision', ?, ?)",
-                (str(now), now),
-            )
             conn.commit()
 
+            new_db_to_nav_ids = {
+                str(entry["db_album_id"]): list(entry["nav_album_ids"])
+                for rk, entry in grouped.items()
+                if rk in seen_album_ids and entry.get("db_album_id")
+            }
             with _state_lock:
                 _db_album_to_nav_ids.clear()
                 _db_album_to_nav_ids.update(new_db_to_nav_ids)
+                _runtime_state["syncPhase"] = "userdata"
 
             # Sync favourites (getStarred2), playlists (getPlaylists/getPlaylist), and radio (getInternetRadioStations)
             fav_albums: set[str] = set()
@@ -588,12 +859,14 @@ def _sync_worker(generation: int) -> None:
             with _state_lock:
                 _runtime_state["connected"] = True
                 _runtime_state["syncing"] = False
+                _runtime_state["syncPhase"] = ""
                 _runtime_state["lastSync"] = now
                 _runtime_state["error"] = ""
         except Exception as exc:
             msg = exc.message if isinstance(exc, NavidromeError) else str(exc)
             with _state_lock:
                 _runtime_state["syncing"] = False
+                _runtime_state["syncPhase"] = ""
                 _runtime_state["error"] = msg
 
 
@@ -606,6 +879,9 @@ def start_sync(blocking: bool = False) -> dict[str, Any]:
         _sync_generation += 1
         gen = _sync_generation
         _runtime_state["syncing"] = True
+        _runtime_state["syncPhase"] = "albums"
+        _runtime_state["syncedAlbums"] = 0
+        _runtime_state["totalAlbums"] = 0
         _runtime_state["error"] = ""
     if blocking:
         _sync_worker(gen)
@@ -643,6 +919,9 @@ def disconnect_server() -> dict[str, Any]:
         _sync_generation += 1
         _runtime_state["connected"] = False
         _runtime_state["syncing"] = False
+        _runtime_state["syncPhase"] = ""
+        _runtime_state["syncedAlbums"] = 0
+        _runtime_state["totalAlbums"] = 0
         _runtime_state["error"] = ""
         _runtime_state["lastSync"] = 0
         _runtime_state["serverVersion"] = ""
@@ -708,6 +987,9 @@ def get_status() -> dict[str, Any]:
         "sourceMode": cfg["source_mode"],
         "albumCount": album_cnt,
         "trackCount": track_cnt,
+        "syncPhase": state.get("syncPhase", ""),
+        "syncedAlbums": int(state.get("syncedAlbums") or 0),
+        "totalAlbums": int(state.get("totalAlbums") or 0),
         "lastSync": int(state["lastSync"] or 0),
         "serverVersion": state.get("serverVersion", ""),
         "error": state.get("error", ""),

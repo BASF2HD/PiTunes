@@ -88,9 +88,8 @@ const EQ_BUILT_IN_PRESETS = Object.freeze([
 ]);
 const SETTINGS_SECTION_TITLES = Object.freeze({
   font: "Font",
-  library: "Library",
+  sources: "Music Sources",
   navidrome: "Navidrome",
-  sources: "Sources",
   audio: "Audio",
   equalizer: "Equalizer",
   network: "Network",
@@ -98,9 +97,8 @@ const SETTINGS_SECTION_TITLES = Object.freeze({
 });
 const SETTINGS_MENU_ICONS = Object.freeze({
   font: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>`,
-  library: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>`,
+  sources: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>`,
   navidrome: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>`,
-  sources: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
   audio: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6a1.4 1.4 0 0 1-1 .4H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`,
   equalizer: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
   network: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>`,
@@ -114,6 +112,9 @@ const browserEq = {
 };
 let eqSyncTimerId = 0;
 let navSyncPollTimerId = 0;
+let lastNavProgressiveAlbums = -1;
+let lastNavProgressiveTracks = -1;
+let lastNavProgressiveRefreshAt = 0;
 let cloudOAuthPollTimerId = 0;
 let cloudActivatePollTimerId = 0;
 const DEFAULT_BROWSE_SORT = "year-desc";
@@ -365,6 +366,9 @@ const state = {
     sourceMode: "all",
     albumCount: 0,
     trackCount: 0,
+    syncPhase: "",
+    syncedAlbums: 0,
+    totalAlbums: 0,
     lastSync: 0,
     serverVersion: "",
     error: "",
@@ -6314,9 +6318,8 @@ function renderSettingsDropdown() {
   el.settingsDropdown.innerHTML = `
     <div class="settings-menu-list">
       ${renderSettingsMenuItem("font", "Font")}
-      ${renderSettingsMenuItem("library", "Library")}
+      ${renderSettingsMenuItem("sources", "Music Sources")}
       ${renderSettingsMenuItem("navidrome", "Navidrome")}
-      ${renderSettingsMenuItem("sources", "Sources")}
       ${renderSettingsMenuItem("audio", "Audio")}
       <div class="settings-menu-eq-wrap ${state.activeSettingsModal === "equalizer" ? "is-selected" : ""}">
         <button class="browse-dropdown-item settings-menu-item settings-menu-eq-open" type="button" data-action="open-settings-section" data-section="equalizer">
@@ -6362,51 +6365,30 @@ function renderFontSettingsSection() {
   `;
 }
 
-function renderLibrarySettingsSection() {
-  return `
-    <form id="pitunes-settings-form" class="pitunes-settings-form settings-modal-form" autocomplete="off">
-      <div class="pitunes-settings-grid">
-        <label>
-          <span class="settings-label-with-info">
-            <span>Music source</span>
-            <span class="settings-info-icon" tabindex="0" role="img" aria-label="Choose music from internal storage, a USB-connected drive, or a mounted network share." title="Choose music from internal storage, a USB-connected drive, or a mounted network share.">
-              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
-            </span>
-          </span>
-          <div class="settings-path-row">
-            <input id="setting-music-path" name="music_directory" type="hidden" value="${escapeHtml(state.settings.musicDirectory)}">
-            <input type="hidden" name="visible" value="${escapeHtml(state.settings.visible)}">
-            <div id="setting-music-source-display" class="settings-path-display">${escapeHtml(storageSourceLabel(state.settings.storageSource))}</div>
-            <button class="settings-icon-btn" type="button" data-action="browse-music-folder" aria-label="Choose music library location" title="Choose Internal Storage, Local HDD / SSD, or Network Storage">
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/>
-              </svg>
-            </button>
-          </div>
-        </label>
-        <div class="pitunes-settings-actions pitunes-folder-actions">
-          <button class="settings-step-btn" type="button" data-action="rescan-library">Rescan</button>
-          <button class="settings-step-btn" type="button" data-action="rebuild-artwork">Rebuild Art</button>
-        </div>
-        ${renderSourceScanStatus()}
-      </div>
-      <div class="browse-dropdown-section">
-        <button class="settings-step-btn settings-wide-action-btn" type="button" data-action="export-music-lists">Export music lists (CSV)</button>
-      </div>
-      <div id="settings-status" class="pitunes-settings-status">${escapeHtml(state.settingsStatus)}</div>
-    </form>
-  `;
+function formatNavidromeStatusLine(nav) {
+  if (nav.syncing) {
+    if (nav.syncPhase === "tracks" && nav.totalAlbums > 0) {
+      return `Syncing songs… ${nav.syncedAlbums} / ${nav.totalAlbums} albums · ${nav.trackCount} tracks`;
+    }
+    if (nav.syncPhase === "userdata") {
+      return `Syncing favourites & playlists… (${nav.albumCount} albums · ${nav.trackCount} tracks)`;
+    }
+    if (nav.albumCount > 0) {
+      return `Loading covers… ${nav.albumCount} albums`;
+    }
+    return "Syncing Navidrome library…";
+  }
+  if (nav.error) return nav.error;
+  if (nav.message) return nav.message;
+  if (nav.connected) {
+    return `Connected${nav.serverVersion ? ` (${nav.serverVersion})` : ""} · ${nav.albumCount} albums · ${nav.trackCount} tracks`;
+  }
+  return "Not connected";
 }
 
 function renderNavidromeSettingsSection() {
   const nav = state.navidrome;
-  const statusLine = nav.message
-    || nav.error
-    || (nav.syncing
-      ? "Syncing Navidrome library..."
-      : nav.connected
-        ? `Connected${nav.serverVersion ? ` (${nav.serverVersion})` : ""} · ${nav.albumCount} albums · ${nav.trackCount} tracks`
-        : "Not connected");
+  const statusLine = formatNavidromeStatusLine(nav);
   return `
     <div class="settings-modal-form pitunes-settings-grid">
       <div class="settings-modal-intro">Connect to your Navidrome server via Subsonic API to stream albums, sync favourites, playlists, and radio stations.</div>
@@ -6430,10 +6412,10 @@ function renderNavidromeSettingsSection() {
         </div>
       </label>
       <label>
-        <span>Library source</span>
-        <select id="nav-source-mode" class="settings-select" aria-label="Library source">
-          <option value="all" ${nav.sourceMode === "all" ? "selected" : ""}>All (Local + Navidrome)</option>
-          <option value="local" ${nav.sourceMode === "local" ? "selected" : ""}>Local only</option>
+        <span>Show in library</span>
+        <select id="nav-source-mode" class="settings-select" aria-label="Show in library">
+          <option value="all" ${nav.sourceMode === "all" ? "selected" : ""}>All music</option>
+          <option value="local" ${nav.sourceMode === "local" ? "selected" : ""}>Local / Cloud / NAS only</option>
           <option value="navidrome" ${nav.sourceMode === "navidrome" ? "selected" : ""}>Navidrome only</option>
         </select>
       </label>
@@ -6461,100 +6443,139 @@ function renderSourcesSettingsSection() {
   const isBrowsing = Boolean(cs.browsingSourceId && selected && cs.browsingSourceId === selected.id);
   const statusMsg = cs.oauthMessage || cs.message || (!cs.rcloneAvailable && cs.loaded ? "Cloud streaming requires rclone on the device." : "");
   return `
-    <div class="settings-modal-form pitunes-settings-grid">
-      <div class="settings-modal-intro">Stream read-only music directly from Google Drive, OneDrive, or your NAS.</div>
-      <label>
-        <span>Source type</span>
-        <select id="cloud-provider-select" class="settings-select" aria-label="Source type">
-          <option value="drive" ${cs.provider === "drive" ? "selected" : ""}>Google Drive</option>
-          <option value="onedrive" ${cs.provider === "onedrive" ? "selected" : ""}>OneDrive</option>
-          <option value="smb" ${cs.provider === "smb" ? "selected" : ""}>NAS (SMB)</option>
-        </select>
-      </label>
-      ${isOAuthProvider ? `
-        <div class="settings-inline-field">
-          <span class="settings-field-label">Account</span>
-          <div class="pitunes-settings-actions">
-            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-oauth-start" ${oauthRunning || !cs.rcloneAvailable ? "disabled" : ""}>${escapeHtml(signInLabel)}</button>
-            ${oauthRunning ? `<button class="settings-step-btn" type="button" data-action="cloud-oauth-cancel">Cancel</button>` : ""}
-            ${oauthRunning && cs.oauthUrl ? `<a class="settings-step-btn settings-link-btn" href="${escapeHtml(cs.oauthUrl)}" target="_blank" rel="noopener">Open Sign-in</a>` : ""}
-          </div>
+    <div class="settings-modal-form">
+      <form id="pitunes-settings-form" class="pitunes-settings-form settings-subsection" autocomplete="off">
+        <div class="settings-subsection-header">
+          <span class="settings-subsection-title">Local &amp; USB Storage</span>
+          <span class="settings-info-icon" tabindex="0" role="img" aria-label="Choose music from internal storage, a USB-connected drive, or a mounted share." title="Choose music from internal storage, a USB-connected drive, or a mounted share.">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
+          </span>
         </div>
-      ` : `
-        <div class="pitunes-settings-grid sources-smb-grid">
+        <div class="pitunes-settings-grid">
           <label>
-            <span>Display name</span>
-            <input id="cloud-nas-name" class="settings-text-input" type="text" value="${escapeHtml(cs.nasName)}" placeholder="Home NAS" spellcheck="false" autocomplete="off">
-          </label>
-          <label>
-            <span>Host / IP</span>
-            <input id="cloud-nas-host" class="settings-text-input" type="text" value="${escapeHtml(cs.nasHost)}" placeholder="192.168.1.50 or nas.local" spellcheck="false" autocomplete="off">
-          </label>
-          <label>
-            <span>Username</span>
-            <input id="cloud-nas-user" class="settings-text-input" type="text" value="${escapeHtml(cs.nasUser)}" placeholder="NAS username" spellcheck="false" autocomplete="off">
-          </label>
-          <label>
-            <span>Password</span>
-            <div class="settings-input-row settings-password-row">
-              <input id="cloud-nas-pass" class="settings-text-input" type="${cs.nasShowPassword ? "text" : "password"}" value="${escapeHtml(cs.nasPassword)}" placeholder="NAS password" spellcheck="false" autocomplete="off">
-              <button class="settings-step-btn settings-password-toggle" type="button" data-action="cloud-nas-pass-toggle">${cs.nasShowPassword ? "Hide" : "Show"}</button>
+            <span>Active folder</span>
+            <div class="settings-path-row">
+              <input id="setting-music-path" name="music_directory" type="hidden" value="${escapeHtml(state.settings.musicDirectory)}">
+              <input type="hidden" name="visible" value="${escapeHtml(state.settings.visible)}">
+              <div id="setting-music-source-display" class="settings-path-display">${escapeHtml(storageSourceLabel(state.settings.storageSource))}</div>
+              <button class="settings-icon-btn" type="button" data-action="browse-music-folder" aria-label="Choose music library location" title="Choose Internal Storage, USB Drive, or Network Storage">
+                <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/>
+                </svg>
+              </button>
             </div>
           </label>
-          <label>
-            <span>Domain (optional)</span>
-            <input id="cloud-nas-domain" class="settings-text-input" type="text" value="${escapeHtml(cs.nasDomain)}" placeholder="WORKGROUP" spellcheck="false" autocomplete="off">
-          </label>
-          <div class="pitunes-settings-actions">
-            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-nas-connect" ${cs.busy || !cs.rcloneAvailable ? "disabled" : ""}>${cs.busy ? "Connecting..." : "Connect NAS"}</button>
+          <div class="pitunes-settings-actions pitunes-folder-actions">
+            <button class="settings-step-btn" type="button" data-action="rescan-library">Rescan</button>
+            <button class="settings-step-btn" type="button" data-action="rebuild-artwork">Rebuild Art</button>
           </div>
+          ${renderSourceScanStatus()}
+          ${state.settingsStatus ? `<div id="settings-status" class="pitunes-settings-status">${escapeHtml(state.settingsStatus)}</div>` : `<div id="settings-status" class="pitunes-settings-status"></div>`}
         </div>
-      `}
-      <label>
-        <span>Connected</span>
-        <select id="cloud-connected-select" class="settings-select" aria-label="Connected sources" ${sources.length ? "" : "disabled"}>
-          ${sources.length
-            ? sources.map((src) => {
-                const suffix = src.active ? " (Active)" : src.folder ? ` · /${src.folder}` : "";
-                return `<option value="${escapeHtml(src.id)}" ${src.id === selectedId ? "selected" : ""}>${escapeHtml(src.name + suffix)}</option>`;
-              }).join("")
-            : `<option value="">No sources connected</option>`}
-        </select>
-      </label>
-      <div class="pitunes-settings-actions">
-        <button class="settings-step-btn" type="button" data-action="cloud-browse-open" ${!selectedId || cs.busy ? "disabled" : ""}>Browse folder</button>
-        <button class="settings-step-btn" type="button" data-action="cloud-refresh" ${cs.busy ? "disabled" : ""}>Refresh</button>
-        <button class="settings-step-btn pitunes-system-btn--danger" type="button" data-action="cloud-remove" ${!selectedId || cs.busy ? "disabled" : ""}>Remove</button>
+      </form>
+
+      <div class="settings-subsection pitunes-settings-grid">
+        <div class="settings-subsection-header">
+          <span class="settings-subsection-title">Cloud &amp; NAS Streaming</span>
+          <span class="settings-subsection-badge">Read-only</span>
+        </div>
+        <label>
+          <span>Provider</span>
+          <select id="cloud-provider-select" class="settings-select" aria-label="Cloud or NAS provider">
+            <option value="drive" ${cs.provider === "drive" ? "selected" : ""}>Google Drive</option>
+            <option value="onedrive" ${cs.provider === "onedrive" ? "selected" : ""}>OneDrive</option>
+            <option value="smb" ${cs.provider === "smb" ? "selected" : ""}>NAS (SMB)</option>
+          </select>
+        </label>
+        ${isOAuthProvider ? `
+          <div class="settings-inline-field">
+            <span class="settings-field-label">Account</span>
+            <div class="pitunes-settings-actions">
+              <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-oauth-start" ${oauthRunning || !cs.rcloneAvailable ? "disabled" : ""}>${escapeHtml(signInLabel)}</button>
+              ${oauthRunning ? `<button class="settings-step-btn" type="button" data-action="cloud-oauth-cancel">Cancel</button>` : ""}
+              ${oauthRunning && cs.oauthUrl ? `<a class="settings-step-btn settings-link-btn" href="${escapeHtml(cs.oauthUrl)}" target="_blank" rel="noopener">Open Sign-in</a>` : ""}
+            </div>
+          </div>
+        ` : `
+          <div class="pitunes-settings-grid sources-smb-grid">
+            <label>
+              <span>Display name</span>
+              <input id="cloud-nas-name" class="settings-text-input" type="text" value="${escapeHtml(cs.nasName)}" placeholder="Home NAS" spellcheck="false" autocomplete="off">
+            </label>
+            <label>
+              <span>Host / IP</span>
+              <input id="cloud-nas-host" class="settings-text-input" type="text" value="${escapeHtml(cs.nasHost)}" placeholder="192.168.1.50 or nas.local" spellcheck="false" autocomplete="off">
+            </label>
+            <label>
+              <span>Username</span>
+              <input id="cloud-nas-user" class="settings-text-input" type="text" value="${escapeHtml(cs.nasUser)}" placeholder="NAS username" spellcheck="false" autocomplete="off">
+            </label>
+            <label>
+              <span>Password</span>
+              <div class="settings-input-row settings-password-row">
+                <input id="cloud-nas-pass" class="settings-text-input" type="${cs.nasShowPassword ? "text" : "password"}" value="${escapeHtml(cs.nasPassword)}" placeholder="NAS password" spellcheck="false" autocomplete="off">
+                <button class="settings-step-btn settings-password-toggle" type="button" data-action="cloud-nas-pass-toggle">${cs.nasShowPassword ? "Hide" : "Show"}</button>
+              </div>
+            </label>
+            <label>
+              <span>Domain (optional)</span>
+              <input id="cloud-nas-domain" class="settings-text-input" type="text" value="${escapeHtml(cs.nasDomain)}" placeholder="WORKGROUP" spellcheck="false" autocomplete="off">
+            </label>
+            <div class="pitunes-settings-actions">
+              <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-nas-connect" ${cs.busy || !cs.rcloneAvailable ? "disabled" : ""}>${cs.busy ? "Connecting..." : "Connect NAS"}</button>
+            </div>
+          </div>
+        `}
+        <label>
+          <span>Connected</span>
+          <select id="cloud-connected-select" class="settings-select" aria-label="Connected sources" ${sources.length ? "" : "disabled"}>
+            ${sources.length
+              ? sources.map((src) => {
+                  const suffix = src.active ? " (Active)" : src.folder ? ` · /${src.folder}` : "";
+                  return `<option value="${escapeHtml(src.id)}" ${src.id === selectedId ? "selected" : ""}>${escapeHtml(src.name + suffix)}</option>`;
+                }).join("")
+              : `<option value="">No cloud or NAS sources connected</option>`}
+          </select>
+        </label>
+        <div class="pitunes-settings-actions">
+          <button class="settings-step-btn" type="button" data-action="cloud-browse-open" ${!selectedId || cs.busy ? "disabled" : ""}>Browse folder</button>
+          <button class="settings-step-btn" type="button" data-action="cloud-refresh" ${cs.busy ? "disabled" : ""}>Refresh</button>
+          <button class="settings-step-btn pitunes-system-btn--danger" type="button" data-action="cloud-remove" ${!selectedId || cs.busy ? "disabled" : ""}>Remove</button>
+        </div>
+        ${isBrowsing ? `
+          <div class="sources-folder-browser">
+            <div class="sources-folder-bar">
+              <span class="sources-folder-path" title="${escapeHtml(cs.browsePath || "/")}">/${escapeHtml(cs.browsePath || "")}</span>
+              <div class="sources-folder-nav">
+                <button class="settings-step-btn" type="button" data-action="cloud-browse-root" ${cs.browseLoading ? "disabled" : ""}>Root</button>
+                <button class="settings-step-btn" type="button" data-action="cloud-browse-up" ${cs.browseLoading || !cs.browsePath ? "disabled" : ""}>Up</button>
+                <button class="settings-step-btn" type="button" data-action="cloud-browse-reload" ${cs.browseLoading ? "disabled" : ""}>Refresh</button>
+              </div>
+            </div>
+            <div class="sources-folder-meta">${cs.browseLoading ? "Loading remote folders..." : `${cs.browseMusicCount} audio ${cs.browseMusicCount === 1 ? "file" : "files"} in this folder`}</div>
+            <div class="sources-folder-list" role="listbox" aria-label="Remote folders">
+              ${cs.browseLoading
+                ? `<div class="wifi-network-empty">Loading...</div>`
+                : cs.browseDirectories.length
+                  ? cs.browseDirectories.map((dir) => `
+                    <button class="sources-folder-item" type="button" data-action="cloud-browse-enter" data-dir="${escapeHtml(dir)}">
+                      <span>${escapeHtml(dir)}</span>
+                      <span class="sources-folder-chevron">›</span>
+                    </button>
+                  `).join("")
+                  : `<div class="wifi-network-empty">No subfolders here.</div>`}
+            </div>
+            <div class="pitunes-settings-actions">
+              <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-activate" ${cs.busy || cs.browseLoading ? "disabled" : ""}>Stream this folder</button>
+            </div>
+          </div>
+        ` : ""}
+        ${statusMsg ? `<div class="pitunes-source-scan-status ${oauthRunning || cs.busy ? "is-running" : ""}" aria-live="polite"><span class="scan-spinner" aria-hidden="true"></span><span>${escapeHtml(statusMsg)}</span></div>` : ""}
       </div>
-      ${isBrowsing ? `
-        <div class="sources-folder-browser">
-          <div class="sources-folder-bar">
-            <span class="sources-folder-path" title="${escapeHtml(cs.browsePath || "/")}">/${escapeHtml(cs.browsePath || "")}</span>
-            <div class="sources-folder-nav">
-              <button class="settings-step-btn" type="button" data-action="cloud-browse-root" ${cs.browseLoading ? "disabled" : ""}>Root</button>
-              <button class="settings-step-btn" type="button" data-action="cloud-browse-up" ${cs.browseLoading || !cs.browsePath ? "disabled" : ""}>Up</button>
-              <button class="settings-step-btn" type="button" data-action="cloud-browse-reload" ${cs.browseLoading ? "disabled" : ""}>Refresh</button>
-            </div>
-          </div>
-          <div class="sources-folder-meta">${cs.browseLoading ? "Loading remote folders..." : `${cs.browseMusicCount} audio ${cs.browseMusicCount === 1 ? "file" : "files"} in this folder`}</div>
-          <div class="sources-folder-list" role="listbox" aria-label="Remote folders">
-            ${cs.browseLoading
-              ? `<div class="wifi-network-empty">Loading...</div>`
-              : cs.browseDirectories.length
-                ? cs.browseDirectories.map((dir) => `
-                  <button class="sources-folder-item" type="button" data-action="cloud-browse-enter" data-dir="${escapeHtml(dir)}">
-                    <span>${escapeHtml(dir)}</span>
-                    <span class="sources-folder-chevron">›</span>
-                  </button>
-                `).join("")
-                : `<div class="wifi-network-empty">No subfolders here.</div>`}
-          </div>
-          <div class="pitunes-settings-actions">
-            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-activate" ${cs.busy || cs.browseLoading ? "disabled" : ""}>Stream this folder</button>
-          </div>
-        </div>
-      ` : ""}
-      ${statusMsg ? `<div class="pitunes-source-scan-status ${oauthRunning || cs.busy ? "is-running" : ""}" aria-live="polite"><span class="scan-spinner" aria-hidden="true"></span><span>${escapeHtml(statusMsg)}</span></div>` : ""}
+
+      <div class="settings-subsection">
+        <button class="settings-step-btn settings-wide-action-btn" type="button" data-action="export-music-lists">Export music lists (CSV)</button>
+      </div>
     </div>
   `;
 }
@@ -6805,9 +6826,8 @@ function renderSettingsSectionModal() {
   el.settingsSectionCard?.classList.toggle("is-sources", section === "sources");
   let html = "";
   if (section === "font") html = renderFontSettingsSection();
-  else if (section === "library") html = renderLibrarySettingsSection();
+  else if (section === "sources" || section === "library") html = renderSourcesSettingsSection();
   else if (section === "navidrome") html = renderNavidromeSettingsSection();
-  else if (section === "sources") html = renderSourcesSettingsSection();
   else if (section === "audio") html = renderAudioSettingsSection();
   else if (section === "equalizer") html = renderEqualizerSettingsSection();
   else if (section === "network") html = `<div class="settings-modal-form">${renderWifiSettingsSection()}</div>`;
@@ -6819,17 +6839,25 @@ function renderSettingsSectionModal() {
 }
 
 function openSettingsSection(section) {
-  if (!SETTINGS_SECTION_TITLES[section]) return;
+  const normalized = section === "library" ? "sources" : section;
+  if (!SETTINGS_SECTION_TITLES[normalized]) return;
   state.activeDropdown = null;
   state.settingsOpenPicker = "";
-  state.activeSettingsModal = section;
+  state.activeSettingsModal = normalized;
   renderBrowseMenus();
   renderSettingsSectionModal();
-  if (section === "navidrome") {
+  if (normalized === "navidrome") {
     refreshNavidromeStatus().then(() => renderSettingsSectionModal()).catch(() => {});
-  } else if (section === "sources") {
-    refreshCloudSources().then(() => renderSettingsSectionModal()).catch(() => {});
-  } else if (section === "equalizer") {
+  } else if (normalized === "sources") {
+    Promise.all([
+      refreshCloudSources().catch(() => {}),
+      refreshSettingsData({ render: false }).catch(() => {})
+    ]).then(() => {
+      if (state.activeSettingsModal === "sources" && !shouldDeferSettingsRerender()) {
+        renderSettingsSectionModal();
+      }
+    }).catch(() => {});
+  } else if (normalized === "equalizer") {
     refreshEqualizerState().then(() => renderSettingsSectionModal()).catch(() => {});
   } else {
     refreshSettingsData({ render: true }).catch(() => {});
@@ -10416,6 +10444,14 @@ async function refreshLibraryAfterSourceChange() {
   renderBrowseMenus();
 }
 
+async function refreshBrowseForNavidromeSync() {
+  const canRefresh =
+    ALBUM_BROWSE_MODES.includes(state.mode) ||
+    (state.mode === BROWSE_MODE.SONGS && state.songsBrowseScope !== "favourite");
+  if (!canRefresh) return;
+  await refreshBrowseForScan().catch(() => {});
+}
+
 async function refreshNavidromeStatus() {
   const data = await apiGet("/api/navidrome/status").catch(() => null);
   if (!data) return;
@@ -10430,10 +10466,30 @@ async function refreshNavidromeStatus() {
   state.navidrome.sourceMode = data.sourceMode || "all";
   state.navidrome.albumCount = Number(data.albumCount || 0);
   state.navidrome.trackCount = Number(data.trackCount || 0);
+  state.navidrome.syncPhase = data.syncPhase || "";
+  state.navidrome.syncedAlbums = Number(data.syncedAlbums || 0);
+  state.navidrome.totalAlbums = Number(data.totalAlbums || 0);
   state.navidrome.lastSync = Number(data.lastSync || 0);
   state.navidrome.serverVersion = data.serverVersion || "";
   state.navidrome.error = data.error || "";
+
+  const albumsChanged = state.navidrome.albumCount > 0 && state.navidrome.albumCount !== lastNavProgressiveAlbums;
+  const tracksChanged = state.mode === BROWSE_MODE.SONGS
+    && state.songsDisplayMode === "song"
+    && state.navidrome.trackCount > 0
+    && state.navidrome.trackCount !== lastNavProgressiveTracks;
+  const nowMs = Date.now();
+
+  if (state.navidrome.syncing && (albumsChanged || tracksChanged) && nowMs - lastNavProgressiveRefreshAt >= 1100) {
+    lastNavProgressiveAlbums = state.navidrome.albumCount;
+    lastNavProgressiveTracks = state.navidrome.trackCount;
+    lastNavProgressiveRefreshAt = nowMs;
+    await refreshBrowseForNavidromeSync();
+  }
+
   if (wasSyncing && !state.navidrome.syncing && !state.navidrome.error) {
+    lastNavProgressiveAlbums = state.navidrome.albumCount;
+    lastNavProgressiveTracks = state.navidrome.trackCount;
     state.navidrome.message = `Synced ${state.navidrome.albumCount} albums and ${state.navidrome.trackCount} tracks.`;
     await refreshLibraryAfterSourceChange();
   }
@@ -10442,12 +10498,13 @@ async function refreshNavidromeStatus() {
 
 function scheduleNavidromeSyncPoll() {
   window.clearTimeout(navSyncPollTimerId);
+  const intervalMs = state.navidrome.syncPhase === "albums" ? 800 : 1400;
   navSyncPollTimerId = window.setTimeout(async () => {
     await refreshNavidromeStatus();
     if (state.activeSettingsModal === "navidrome" && !shouldDeferSettingsRerender()) {
       renderSettingsSectionModal();
     }
-  }, 1600);
+  }, intervalMs);
 }
 
 async function connectNavidromeServer() {
@@ -10461,6 +10518,9 @@ async function connectNavidromeServer() {
   state.navidrome.sourceMode = sourceMode;
   state.navidrome.message = "Connecting to Navidrome...";
   state.navidrome.error = "";
+  lastNavProgressiveAlbums = -1;
+  lastNavProgressiveTracks = -1;
+  lastNavProgressiveRefreshAt = 0;
   renderSettingsSectionModal();
   try {
     const data = await apiPost("/api/navidrome/connect", { url, username, password, sourceMode });
@@ -10478,6 +10538,9 @@ async function connectNavidromeServer() {
 async function syncNavidromeNow() {
   state.navidrome.message = "Syncing Navidrome library...";
   state.navidrome.error = "";
+  lastNavProgressiveAlbums = -1;
+  lastNavProgressiveTracks = -1;
+  lastNavProgressiveRefreshAt = 0;
   renderSettingsSectionModal();
   try {
     await apiPost("/api/navidrome/sync", {});
@@ -10515,12 +10578,13 @@ async function disconnectNavidromeServer() {
 
 async function setNavidromeSourceMode(mode) {
   state.navidrome.sourceMode = mode;
+  const label = mode === "local" ? "Local / Cloud / NAS only" : mode === "navidrome" ? "Navidrome only" : "All music";
   try {
     await apiPost("/api/navidrome/source", { sourceMode: mode });
-    state.navidrome.message = `Library source set to ${mode}.`;
+    state.navidrome.message = `Showing ${label}.`;
     await refreshLibraryAfterSourceChange();
   } catch (error) {
-    state.navidrome.error = error.message || "Could not update source mode.";
+    state.navidrome.error = error.message || "Could not update library filter.";
   }
   if (state.activeSettingsModal === "navidrome") renderSettingsSectionModal();
 }
