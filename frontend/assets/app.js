@@ -105,14 +105,24 @@ const SETTINGS_MENU_ICONS = Object.freeze({
   system: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>`
 });
 const BROWSE_MENU_ICONS = Object.freeze({
+  albums: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8v8M12 8v8M16 8l1 8"/></svg>`,
+  songs: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+  heart: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`,
+  groupAlbum: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+  listOrder: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>`,
+  sortDesc: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M11 4h10"/><path d="M11 8h7"/><path d="M11 12h4"/></svg>`,
+  sortAsc: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/><path d="M11 12h4"/><path d="M11 16h7"/><path d="M11 20h10"/></svg>`,
+  sortAlpha: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M15 10V6.5a2.5 2.5 0 0 1 5 0V10"/><path d="M15 8h5"/><path d="M15 14h5l-5 6h5"/></svg>`,
+  artistSingle: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`,
   artists: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   composers: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
   playlist: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>`,
+  smartPlaylist: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>`,
   plus: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>`,
   savedStations: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>`,
   search: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>`,
   calendar: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
-  albums: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8v8M12 8v8M16 8l1 8"/></svg>`
+  tag: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1" fill="currentColor"/></svg>`
 });
 const browserEq = {
   ctx: null,
@@ -5901,15 +5911,8 @@ function finalizeBrowseDropdown(dropdown, title, countText = "") {
   dropdown.appendChild(scrollContent);
 }
 
-function renderBrowseCheckItem({ action, value = "", label, checked = false }) {
-  return `
-    <button class="browse-dropdown-item browse-menu-item ${checked ? "is-selected" : ""}" type="button" data-action="${escapeHtml(action)}" data-value="${escapeHtml(value)}">
-      <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">${escapeHtml(label)}</span>
-        ${renderDropdownCheck(checked)}
-      </span>
-    </button>
-  `;
+function renderBrowseCheckItem({ action, value = "", icon = "", label, checked = false }) {
+  return renderBrowseIconItem({ action, value, icon, label, selected: checked, checked });
 }
 
 function renderBrowseIconItem({ action, value = "", icon = "", label, selected = false, count = "", checked = null }) {
@@ -5933,19 +5936,19 @@ function renderSortOptions(sort, action, { includeDefaultLabel = "", includeArti
   const activeSort = sort === "" && includeDefaultLabel ? "" : (sort || DEFAULT_BROWSE_SORT);
   const items = [];
   if (includeDefaultLabel) {
-    items.push([includeDefaultLabel, ""]);
+    items.push([includeDefaultLabel, "", BROWSE_MENU_ICONS.listOrder]);
   }
   items.push(
-    ["Year (newest first)", "year-desc"],
-    ["Year (oldest first)", "year-asc"],
-    ["Title (A–Z)", "title"]
+    ["Year (newest first)", "year-desc", BROWSE_MENU_ICONS.sortDesc],
+    ["Year (oldest first)", "year-asc", BROWSE_MENU_ICONS.sortAsc],
+    ["Title (A–Z)", "title", BROWSE_MENU_ICONS.sortAlpha]
   );
   if (includeArtist) {
-    items.push(["Artist (A–Z)", "artist"]);
+    items.push(["Artist (A–Z)", "artist", BROWSE_MENU_ICONS.artistSingle]);
   }
   return `
     ${heading ? `<div class="browse-dropdown-section-heading">${escapeHtml(heading)}</div>` : ""}
-    ${items.map(([label, value]) => renderBrowseCheckItem({ action, value, label, checked: activeSort === value })).join("")}
+    ${items.map(([label, value, icon]) => renderBrowseCheckItem({ action, value, icon, label, checked: activeSort === value })).join("")}
   `;
 }
 
@@ -5954,8 +5957,8 @@ function renderAlbumDropdown() {
   const favouriteSelected = state.albumBrowseScope === "favourite";
   el.albumDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      ${renderBrowseCheckItem({ action: "album-all", label: "All albums", checked: allSelected })}
-      ${renderBrowseCheckItem({ action: "album-favourite", label: "Favourite", checked: favouriteSelected })}
+      ${renderBrowseCheckItem({ action: "album-all", icon: BROWSE_MENU_ICONS.albums, label: "All albums", checked: allSelected })}
+      ${renderBrowseCheckItem({ action: "album-favourite", icon: BROWSE_MENU_ICONS.heart, label: "Favourite", checked: favouriteSelected })}
     </div>
     <div class="browse-dropdown-section">
       ${renderSortOptions(state.albumBrowseSort, "album-sort", { includeArtist: true, heading: "Sort by" })}
@@ -5970,11 +5973,11 @@ function renderSongsDropdown() {
   const grouped = state.songsDisplayMode === "album";
   el.songsDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      ${renderBrowseCheckItem({ action: "songs-all", label: "All songs", checked: allSelected })}
-      ${renderBrowseCheckItem({ action: "songs-favourite", label: "Favourite", checked: favouriteSelected })}
+      ${renderBrowseCheckItem({ action: "songs-all", icon: BROWSE_MENU_ICONS.songs, label: "All songs", checked: allSelected })}
+      ${renderBrowseCheckItem({ action: "songs-favourite", icon: BROWSE_MENU_ICONS.heart, label: "Favourite", checked: favouriteSelected })}
     </div>
     <div class="browse-dropdown-section">
-      ${renderBrowseCheckItem({ action: "songs-group-toggle", label: "Group by album", checked: grouped })}
+      ${renderBrowseCheckItem({ action: "songs-group-toggle", icon: BROWSE_MENU_ICONS.groupAlbum, label: "Group by album", checked: grouped })}
     </div>
     <div class="browse-dropdown-section">
       ${renderSortOptions(state.songsBrowseSort, "songs-sort", { includeDefaultLabel: "Library order", heading: "Sort by" })}
@@ -5996,7 +5999,7 @@ function renderPlaylistDropdown() {
   const smartItems = state.smartPlaylists.map((playlist) => renderBrowseIconItem({
     action: "smart-playlist",
     value: playlist.id,
-    icon: BROWSE_MENU_ICONS.playlist,
+    icon: BROWSE_MENU_ICONS.smartPlaylist,
     label: playlist.name || "Smart Playlist",
     selected: state.mode === BROWSE_MODE.SMART_PLAYLIST && state.activeSmartPlaylistId === playlist.id,
     count: playlist.rules?.length ? `${playlist.rules.length}` : ""
@@ -6004,7 +6007,7 @@ function renderPlaylistDropdown() {
   el.playlistDropdown.innerHTML = `
     <div class="browse-dropdown-section">
       ${renderBrowseIconItem({ action: "create-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Playlist…" })}
-      ${renderBrowseIconItem({ action: "create-smart-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Smart Playlist…" })}
+      ${renderBrowseIconItem({ action: "create-smart-playlist", icon: BROWSE_MENU_ICONS.smartPlaylist, label: "Create Smart Playlist…" })}
     </div>
     ${playlistItems || smartItems ? `
       <div class="browse-dropdown-section">
@@ -6014,7 +6017,7 @@ function renderPlaylistDropdown() {
       </div>
     ` : ""}
     <div class="browse-dropdown-section">
-      ${renderBrowseCheckItem({ action: "playlist-group-toggle", label: "Group by album", checked: grouped })}
+      ${renderBrowseCheckItem({ action: "playlist-group-toggle", icon: BROWSE_MENU_ICONS.groupAlbum, label: "Group by album", checked: grouped })}
     </div>
     <div class="browse-dropdown-section">
       ${renderSortOptions(state.playlistBrowseSort, "playlist-sort", { includeDefaultLabel: "Playlist order", heading: "Sort songs by" })}
@@ -6028,6 +6031,7 @@ function renderArtistDropdown() {
   const artistItems = state.artists.map((artist) => renderBrowseIconItem({
     action: "artist",
     value: artist.name,
+    icon: BROWSE_MENU_ICONS.artistSingle,
     label: artist.name,
     selected: state.mode === BROWSE_MODE.ARTIST && state.selectedArtist === artist.name,
     count: artist.album_count || artist.albumCount || 0
@@ -6038,6 +6042,7 @@ function renderArtistDropdown() {
     return renderBrowseIconItem({
       action: "composer",
       value,
+      icon: BROWSE_MENU_ICONS.composers,
       label: value,
       selected: state.mode === BROWSE_MODE.COMPOSER && state.selectedComposer === value,
       count: count || ""
@@ -6070,6 +6075,7 @@ function renderMoreDropdown() {
     return renderBrowseIconItem({
       action: "year",
       value,
+      icon: BROWSE_MENU_ICONS.calendar,
       label: value,
       selected: state.mode === BROWSE_MODE.YEAR && state.selectedYear === value,
       count: count || ""
@@ -6081,6 +6087,7 @@ function renderMoreDropdown() {
     return renderBrowseIconItem({
       action: "genre",
       value,
+      icon: BROWSE_MENU_ICONS.tag,
       label: value,
       selected: state.mode === BROWSE_MODE.GENRE && state.selectedGenre === value,
       count: count || ""

@@ -61,7 +61,7 @@
     --menu-popover-radius: 5px;
     --menu-popover-min-width: 184px;
     --menu-popover-max-width: 240px;
-    --menu-popover-max-height: 250px;
+    --menu-popover-max-height: min(72vh, 420px);
     --menu-item-gap: 2px;
     --menu-item-pad-y: 10px;
     --menu-item-pad-x: 12px;
