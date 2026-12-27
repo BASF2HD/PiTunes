@@ -1463,7 +1463,7 @@ def embedded_thumb_from_track(uri, max_px, preferred_key=None):
     try:
         data, _metadata = mpd.binary("readpicture " + mpd_quote(uri) + " 0")
         return thumb_from_bytes(data, preferred_key or cache_key("embedded-mpd:" + uri), max_px)
-    except ApiError:
+    except (ApiError, OSError):
         return None
 
 

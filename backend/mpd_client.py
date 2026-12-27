@@ -76,7 +76,11 @@ class MPDClient:
         return result
 
     def binary(self, command):
-        _sock, fh = self._get_socket()
+        try:
+            _sock, fh = self._get_socket()
+        except OSError as exc:
+            self._reset()
+            raise ApiError(502, str(exc)) from exc
         try:
             fh.write((command + "\n").encode("utf-8"))
             metadata = {}
@@ -103,9 +107,11 @@ class MPDClient:
             if not chunks:
                 raise ApiError(404, "No artwork returned by MPD")
             return b"".join(chunks), metadata
-        except (OSError, ApiError):
+        except (OSError, ApiError) as exc:
             self._reset()
-            raise
+            if isinstance(exc, ApiError):
+                raise
+            raise ApiError(502, str(exc)) from exc
 
 
 mpd = MPDClient()
