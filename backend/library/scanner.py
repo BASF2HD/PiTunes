@@ -110,10 +110,10 @@ def mark_interrupted_scans():
 def reset_library_index():
     init_db()
     conn = get_connection()
-    conn.execute("DELETE FROM search_fts")
-    conn.execute("DELETE FROM tracks")
-    conn.execute("DELETE FROM albums")
-    conn.execute("DELETE FROM artists")
+    conn.execute("DELETE FROM tracks WHERE source = 'local'")
+    conn.execute("DELETE FROM albums WHERE source = 'local'")
+    conn.execute("DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM albums WHERE artist_id IS NOT NULL)")
+    _rebuild_fts(conn)
     conn.execute(
         "INSERT OR REPLACE INTO app_settings(key, value, updated_at) VALUES ('library_revision', ?, ?)",
         (str(int(time.time())), int(time.time())),
@@ -219,6 +219,7 @@ def _wave_bitrate_kbps(path: Path) -> int:
 def _parse_tags(path: Path):
     title = path.stem
     artist = UNKNOWN_ARTIST
+    mp4_artist = ""
     album = UNKNOWN_ALBUM
     album_artist = ""
     composer = ""
@@ -239,6 +240,8 @@ def _parse_tags(path: Path):
                 singer = _tag_text(tags, "artist", "TPE1", "singer", "Singer", "performer", "PERFORMER", "ARTIST")
                 if singer:
                     artist = singer
+                else:
+                    mp4_artist = _tag_text(tags, "\xa9ART") or ""
                 album = _tag_text(tags, "album", "TALB", "ALBUM") or album
                 album_artist = _tag_text(tags, "albumartist", "album artist", "TPE2", "ALBUMARTIST") or ""
                 composer = _tag_text(tags, "composer", "TCOM", "COMPOSER") or ""
@@ -265,6 +268,7 @@ def _parse_tags(path: Path):
     return {
         "title": title,
         "artist": track_artist,
+        "mp4_artist": mp4_artist,
         "composer": composer,
         "album": album,
         "album_artist": album_artist,
@@ -385,7 +389,8 @@ def _get_or_create_album(conn, title, artist_id, album_artist_id, year, genre, n
     row = conn.execute(
         """
         SELECT id FROM albums
-        WHERE title = ? COLLATE NOCASE
+        WHERE source = 'local'
+          AND title = ? COLLATE NOCASE
           AND COALESCE(album_artist_id, artist_id) = ?
           AND (year = ? OR (year IS NULL AND ? IS NULL))
         ORDER BY id LIMIT 1
@@ -478,13 +483,14 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
     files_updated = 0
     for item in items:
         meta = item["meta"]
+        track_artist = meta["artist"] or meta.get("mp4_artist") or ""
         prev = item["prev"]
         unchanged = (
             prev
             and prev[0] == item["mtime"]
             and prev[1] == item["size"]
             and prev[3] == album_id
-            and prev[4] == (meta["artist"] or "")
+            and prev[4] == track_artist
             and prev[5] == (meta["composer"] or "")
         )
 
@@ -501,7 +507,7 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
                 (
                     album_id,
                     meta["title"],
-                    meta["artist"] or "",
+                    track_artist,
                     meta["composer"] or "",
                     meta["track_number"],
                     meta["disc_number"],
@@ -525,7 +531,7 @@ def _index_album_folder(conn, music_root: Path, folder: str, items, now: int, pr
                     album_id,
                     item["rel"],
                     meta["title"],
-                    meta["artist"] or "",
+                    track_artist,
                     meta["composer"] or "",
                     meta["track_number"],
                     meta["disc_number"],
@@ -599,7 +605,7 @@ def run_scan(music_root: Path, prefer_folder: bool = False, trigger_mpd_update: 
                 row["composer"] or "",
             )
             for row in conn.execute(
-                "SELECT id, album_id, file_path, mtime, file_size, artist, composer FROM tracks"
+                "SELECT id, album_id, file_path, mtime, file_size, artist, composer FROM tracks WHERE source = 'local'"
             ).fetchall()
         }
         seen_paths = set()

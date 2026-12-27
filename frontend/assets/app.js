@@ -73,7 +73,29 @@ const SMART_PLAYLIST_STORAGE_KEY = "pitunes-smart-playlists";
 const OUTPUT_ROUTE_STORAGE_KEY = "pitunes-output-route";
 const MUSIC_FOLDER_STORAGE_KEY = "pitunes-music-folder";
 const BROWSE_STATE_STORAGE_KEY = "pitunes-browse-state";
+const EQ_STORAGE_KEY = "pitunes-equalizer-v1";
 const BROWSER_OUTPUT_ROUTE = "browser";
+const EQ_BAND_FREQS = Object.freeze([31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+const EQ_BAND_LABELS = Object.freeze(["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]);
+const EQ_BUILT_IN_PRESETS = Object.freeze([
+  { id: "flat", name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: 0, builtIn: true },
+  { id: "bass-boost", name: "Bass Boost", bands: [6, 5.5, 4.5, 3, 1, 0, 0, 0, 0, 0], preamp: 0, builtIn: true },
+  { id: "treble-boost", name: "Treble Boost", bands: [0, 0, 0, 0, 0, 1, 2.5, 4, 5, 6], preamp: 0, builtIn: true },
+  { id: "vocal", name: "Vocal", bands: [-2, -2, -1, 0, 2, 3.5, 3.5, 2, 0, -1], preamp: 0, builtIn: true },
+  { id: "rock", name: "Rock", bands: [5, 4, 3, 1, -1, -1, 1, 3, 4, 4.5], preamp: 0, builtIn: true },
+  { id: "electronic", name: "Electronic", bands: [5, 4.5, 1.5, 0, -2, 1.5, 1, 1.5, 4, 5], preamp: 0, builtIn: true },
+  { id: "classical", name: "Classical", bands: [4, 3, 2.5, 2, -1, -1, 0, 2, 3, 3.5], preamp: 0, builtIn: true }
+]);
+const SETTINGS_SECTION_TITLES = Object.freeze({
+  font: "Font",
+  library: "Library",
+  navidrome: "Navidrome",
+  sources: "Sources",
+  audio: "Audio",
+  equalizer: "Equalizer",
+  network: "Network",
+  system: "System"
+});
 const DEFAULT_BROWSE_SORT = "year-desc";
 const BROWSE_SORT_DEFAULT_MIGRATION_KEY = "pitunes-browse-sort-default-year-desc-v1";
 const HEART_ICON_OUTLINE_PATH =
@@ -295,7 +317,65 @@ const state = {
     dacHat: "",
     alsaDevice: "default",
     mixer: "software",
+    mixerControl: "",
     visible: "0"
+  },
+  activeSettingsModal: "",
+  equalizer: {
+    loaded: false,
+    supported: false,
+    enabled: false,
+    preamp: 0,
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    presetId: "flat",
+    custom: [],
+    message: "",
+    savingName: ""
+  },
+  navidrome: {
+    loaded: false,
+    configured: false,
+    connected: false,
+    syncing: false,
+    url: "",
+    username: "",
+    password: "",
+    hasPassword: false,
+    showPassword: false,
+    sourceMode: "all",
+    albumCount: 0,
+    trackCount: 0,
+    lastSync: 0,
+    serverVersion: "",
+    error: "",
+    message: ""
+  },
+  cloudSources: {
+    loaded: false,
+    rcloneAvailable: false,
+    mountSupported: false,
+    localBrowserAuth: false,
+    provider: "drive",
+    sources: [],
+    selectedId: "",
+    oauthId: "",
+    oauthUrl: "",
+    oauthOpenedUrl: "",
+    oauthStatus: "",
+    oauthMessage: "",
+    nasName: "",
+    nasHost: "",
+    nasUser: "",
+    nasPassword: "",
+    nasDomain: "",
+    nasShowPassword: false,
+    browsingSourceId: "",
+    browsePath: "",
+    browseDirectories: [],
+    browseMusicCount: 0,
+    browseLoading: false,
+    busy: false,
+    message: ""
   },
   folderBrowser: {
     currentPath: "/mnt/music",
@@ -360,9 +440,11 @@ const state = {
     resolve: null
   },
   audioDevices: [],
+  audioRoutes: [],
+  audioPlatform: "pi",
   services: {},
   playing: false,
-  volume: 60,
+  volume: 100,
   duration: 0,
   elapsed: 0,
   timelineUpdatedAt: Date.now(),
@@ -981,6 +1063,11 @@ const el = {
   systemInfoEyebrow: document.getElementById("system-info-eyebrow"),
   systemInfoTitle: document.getElementById("system-info-title"),
   btnSystemInfoClose: document.getElementById("btn-system-info-close"),
+  settingsSectionModal: document.getElementById("settings-section-modal"),
+  settingsSectionCard: document.querySelector("#settings-section-modal .settings-section-card"),
+  settingsSectionTitle: document.getElementById("settings-section-title"),
+  settingsSectionBody: document.getElementById("settings-section-body"),
+  btnSettingsSectionClose: document.getElementById("btn-settings-section-close"),
   iconPlay: document.getElementById("icon-play"),
   iconPause: document.getElementById("icon-pause"),
   iconFsPlay: document.getElementById("icon-fs-play"),
@@ -1190,7 +1277,7 @@ function scheduleSystemUpdatePolling() {
   systemUpdatePollTimerId = window.setTimeout(async () => {
     const data = await refreshSystemUpdateStatus().catch(() => null);
     if (!data || state.system.update.applying) scheduleSystemUpdatePolling();
-    if (state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+    if ((state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "system") && !shouldDeferSettingsRerender()) {
       renderBrowseMenus();
     }
   }, 2500);
@@ -1199,7 +1286,7 @@ function scheduleSystemUpdatePolling() {
 async function checkSystemUpdate() {
   state.system.update.checking = true;
   state.system.update.message = "Checking for updates…";
-  if (state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+  if ((state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "system") && !shouldDeferSettingsRerender()) {
     renderBrowseMenus();
   }
   const data = await apiPost("/api/system/update/check", {}).catch((error) => ({
@@ -1208,7 +1295,7 @@ async function checkSystemUpdate() {
     message: error.message || "Update check failed."
   }));
   applySystemUpdateStatus(data);
-  if (state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+  if ((state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "system") && !shouldDeferSettingsRerender()) {
     renderBrowseMenus();
   }
 }
@@ -1393,9 +1480,12 @@ window.addEventListener("pageshow", (event) => {
   else bootstrapLibrary().catch(showError);
 });
 
+loadLocalEqualizerState();
 bootstrapLibrary().catch(showError);
 refreshPlayer();
 refreshWifiStatus().catch(() => {});
+refreshEqualizerState().catch(() => {});
+refreshNavidromeStatus().catch(() => {});
 setInterval(() => {
   if (!document.hidden) refreshPlayer();
 }, 1500);
@@ -1409,10 +1499,10 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 setInterval(async () => {
-  if (state.activeDropdown !== "settings-dropdown") return;
+  if (state.activeDropdown !== "settings-dropdown" && state.activeSettingsModal !== "network") return;
   const wifiBefore = wifiUiSnapshot();
   await refreshWifiStatus();
-  if (state.activeDropdown !== "settings-dropdown" || shouldDeferSettingsRerender()) return;
+  if ((state.activeDropdown !== "settings-dropdown" && state.activeSettingsModal !== "network") || shouldDeferSettingsRerender()) return;
   if (wifiUiSnapshot() !== wifiBefore) renderBrowseMenus();
 }, 10000);
 
@@ -1426,9 +1516,20 @@ window.addEventListener("resize", () => {
 document.addEventListener("fullscreenchange", syncFullscreenButton);
 document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
 
+async function apiErrorFromResponse(res) {
+  let detail = "";
+  try {
+    const data = await res.json();
+    detail = data?.error || data?.message || "";
+  } catch (_error) {
+    // Ignore non-JSON error responses.
+  }
+  return new Error(detail || `${res.status} ${res.statusText}`);
+}
+
 function apiGet(path) {
-  return fetch(path).then((res) => {
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return fetch(path).then(async (res) => {
+    if (!res.ok) throw await apiErrorFromResponse(res);
     return res.json();
   });
 }
@@ -1438,7 +1539,10 @@ function apiPost(path, body = {}) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body)
-  }).then((res) => (res.ok ? res.json().catch(() => ({})) : Promise.reject(new Error(`${res.status} ${res.statusText}`))));
+  }).then(async (res) => {
+    if (!res.ok) throw await apiErrorFromResponse(res);
+    return res.json().catch(() => ({}));
+  });
 }
 
 function withArtCacheVersion(url) {
@@ -1618,6 +1722,9 @@ function normalizeTrack(item, index = 0) {
       title,
       artist,
       album: album || "Internet radio",
+      nowPlaying: firstTextValue(item.nowPlaying, item.NowPlaying),
+      codec: item.codec || "",
+      bitrate: Number(item.bitrate) || 0,
       duration,
       artUrl: firstTextValue(item.artUrl, item.art_url, item.favicon, item.coverArt),
       starred: false
@@ -2954,7 +3061,8 @@ function normalizeRadioStation(station) {
     externalUuid: station.externalUuid || "",
     homepage: station.homepage || "",
     country: station.country || "",
-    source: station.source || "manual"
+    source: station.source || "manual",
+    saved: Boolean(station.saved)
   };
 }
 
@@ -3023,6 +3131,8 @@ async function toggleRadioFavourite(entry) {
       homepage: entry.homepage || "",
       favicon: hasRadioFavicon(entry) ? String(entry.artUrl || entry.favicon || "").trim() : "",
       country: entry.country || "",
+      codec: entry.codec,
+      bitrate: entry.bitrate,
       tags: entry.subtitle || "",
       externalUuid: entry.externalUuid || "",
       source: entry.source || "radio-browser",
@@ -3164,6 +3274,8 @@ async function saveRadioStationFromSearch(entry, favourite = true) {
     homepage: entry.homepage || "",
     favicon: hasRadioFavicon(entry) ? String(entry.artUrl || entry.favicon || "").trim() : "",
     country: entry.country || "",
+    codec: entry.codec,
+    bitrate: entry.bitrate,
     tags: entry.subtitle || "",
     externalUuid: entry.externalUuid || "",
     source: entry.source || "radio-browser",
@@ -3695,7 +3807,7 @@ function previewBrowseEntryLabel() {
   if (!entry) return;
   state.currentEntry = entry;
   if (isExternalInputActive() && state.currentSong?.title) return;
-  if (state.playing && state.currentSong?.title && entryMatchesCurrentSong(entry)) {
+  if (entry.kind !== "radio" && state.playing && state.currentSong?.title && entryMatchesCurrentSong(entry)) {
     renderSongInfoLines(state.currentSong, entry.year);
     scheduleLayoutPlayer();
     return;
@@ -3704,8 +3816,7 @@ function previewBrowseEntryLabel() {
   if (entry.kind === "song") {
     renderSongInfoLines(entry);
   } else if (state.mode === BROWSE_MODE.RADIO && entry.kind === "radio") {
-    el.trackTitle.textContent = entry.title || "Radio";
-    el.trackArtist.textContent = entry.subtitle || entry.country || "Internet radio";
+    renderRadioInfoLines(entry);
   } else {
     el.trackTitle.textContent = entry.title || "Unknown";
     el.trackArtist.textContent = entry.kind === "album"
@@ -3897,6 +4008,19 @@ async function togglePlaybackFromControls() {
     });
 }
 
+function renderRadioInfoLines(entry) {
+  const playing = state.currentSong?.kind === "radio" && state.currentSong.streamUrl === entry.streamUrl
+    ? state.currentSong : null;
+  el.trackTitle.textContent = formatRadioSearchTitle(entry.title);
+  el.trackArtist.textContent = playing?.nowPlaying || entry.subtitle || entry.country || "Internet radio";
+  const streamInfo = formatRadioSearchStreamInfo({
+    ...entry, codec: playing?.codec || entry.codec, bitrate: playing?.bitrate || entry.bitrate
+  });
+  el.trackAlbum.firstElementChild.textContent = streamInfo;
+  el.trackAlbum.lastElementChild.textContent = "";
+  el.trackAlbum.hidden = !streamInfo;
+}
+
 function renderSongInfoLines(track, fallbackYear) {
   const artist = firstTextValue(...[track.trackArtist, track.singer]
     .filter((value) => value && !/^(unknown(?: artist| singer)?|\[unknown\])$/i.test(value.trim())), "Unknown Artist");
@@ -3931,8 +4055,7 @@ function updateBrowseSummary(force = false) {
       [state.currentSong.artist, state.currentSong.album].filter(Boolean).join(" \u00b7 ") ||
       externalInputLabel();
   } else if (state.mode === BROWSE_MODE.RADIO && entry.kind === "radio") {
-    el.trackTitle.textContent = entry.title || "Radio";
-    el.trackArtist.textContent = entry.subtitle || entry.country || "Internet radio";
+    renderRadioInfoLines(entry);
   } else if (state.playing && state.currentSong?.title && entryMatchesCurrentSong(entry)) {
     renderSongInfoLines(state.currentSong, entry.year);
   } else if (entry.kind === "song") {
@@ -4767,9 +4890,12 @@ async function playRadio(entry) {
   state.localTransportLockUntil = Date.now() + 1200;
   try {
     const data = await apiPost("/api/player/radio/play", {
-      stationId: entry.id,
+      stationId: isRadioStationSaved(entry) ? entry.id : "",
       url: entry.streamUrl,
-      name: entry.title
+      name: entry.title,
+      codec: entry.codec,
+      bitrate: entry.bitrate,
+      favicon: entry.artUrl
     });
     state.inputSource = data.inputSource || "radio";
     state.externalSourceActive = false;
@@ -5096,7 +5222,11 @@ function sameTrack(left, right) {
 }
 
 function browserTrackUrl(track) {
-  return `/api/stream?file=${encodeURIComponent(track?.file || track?.id || "")}`;
+  const file = String(track?.file || track?.id || "");
+  if (file.startsWith("navidrome:")) {
+    return `/api/navidrome/stream?id=${encodeURIComponent(file.slice("navidrome:".length))}`;
+  }
+  return `/api/stream?file=${encodeURIComponent(file)}`;
 }
 
 function setBrowserQueue(track, queue = null) {
@@ -5125,9 +5255,18 @@ async function playBrowserTrack(track, queue = null) {
   state.duration = Number(track.duration || 0);
   state.timelineUpdatedAt = Date.now();
   el.audioPlayer.volume = clamp(state.volume / 100, 0, 1);
+  if (state.equalizer.enabled) {
+    ensureBrowserEqGraph();
+    applyBrowserEqState();
+  } else if (browserEq.ctx) {
+    applyBrowserEqState();
+  }
   el.audioPlayer.src = browserTrackUrl(track);
   el.audioPlayer.load();
   try {
+    if (browserEq.ctx && browserEq.ctx.state === "suspended") {
+      await browserEq.ctx.resume().catch(() => {});
+    }
     await el.audioPlayer.play();
     state.playing = true;
     updateBrowseSummary();
@@ -5189,6 +5328,7 @@ function isUserInspectingLibraryItem() {
   const infoPanelOpen = !el.songInfoModal.classList.contains("hidden");
   return Boolean(
     infoPanelOpen ||
+    state.activeSettingsModal ||
     state.infoTrackIndex != null ||
     state.activeInfoMenuMode !== "closed" ||
     state.drawerOpen ||
@@ -5331,7 +5471,10 @@ async function refreshPlayer() {
         album: "Internet radio",
         streamUrl: radio.url || radio.streamUrl || song.file || "",
         artUrl: radio.artUrl || radio.favicon || "",
-        externalUuid: radio.externalUuid || ""
+        externalUuid: radio.externalUuid || "",
+        nowPlaying: radio.nowPlaying,
+        codec: radio.codec,
+        bitrate: radio.bitrate
       });
       const currentSongKey = radioPlaybackKey(state.currentSong);
       if (!state.playing) {
@@ -5558,20 +5701,35 @@ async function setVolume(volume) {
   await apiPost("/api/player/volume", { volume: state.volume }).catch(() => apiPost("/api/volume", { volume: state.volume }));
 }
 
+function getSettingsUiContainer() {
+  if (state.activeSettingsModal && el.settingsSectionBody) return el.settingsSectionBody;
+  return el.settingsDropdown;
+}
+
 function shouldDeferSettingsRerender() {
   if (state.activeDropdown === "settings-dropdown" && Date.now() < state.dropdownTouchScrollUntil) return true;
+  if (state.activeSettingsModal && el.settingsSectionBody) {
+    const active = document.activeElement;
+    if (active && el.settingsSectionBody.contains(active) && active.matches?.("input, textarea, select")) {
+      return true;
+    }
+    if (state.touchKeyboard.open && state.touchKeyboard.targetId) {
+      const target = document.getElementById(state.touchKeyboard.targetId);
+      if (target && el.settingsSectionBody.contains(target)) return true;
+    }
+  }
   if (state.activeDropdown !== "settings-dropdown" || !state.touchKeyboard.open) return false;
   return ["wifi-ssid-input", "wifi-password-input", "wifi-country-input"].includes(state.touchKeyboard.targetId);
 }
 
 function rememberSettingsPickerScroll() {
-  el.settingsDropdown?.querySelectorAll?.(".settings-picker-menu[data-picker]")?.forEach((menu) => {
+  getSettingsUiContainer()?.querySelectorAll?.(".settings-picker-menu[data-picker]")?.forEach((menu) => {
     state.settingsPickerScrollTop[menu.dataset.picker || ""] = menu.scrollTop || 0;
   });
 }
 
 function restoreSettingsPickerScroll() {
-  el.settingsDropdown?.querySelectorAll?.(".settings-picker-menu[data-picker]")?.forEach((menu) => {
+  getSettingsUiContainer()?.querySelectorAll?.(".settings-picker-menu[data-picker]")?.forEach((menu) => {
     const picker = menu.dataset.picker || "";
     if (Number.isFinite(state.settingsPickerScrollTop[picker])) {
       menu.scrollTop = state.settingsPickerScrollTop[picker];
@@ -5618,7 +5776,7 @@ function renderBrowseMenus() {
   if (activeDropdownNode) {
     state.dropdownScrollTop[state.activeDropdown] = getDropdownScrollHost(activeDropdownNode).scrollTop || 0;
   }
-  if (state.activeDropdown === "settings-dropdown") {
+  if (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal) {
     rememberSettingsPickerScroll();
   }
   for (const button of browseButtons) {
@@ -5636,8 +5794,9 @@ function renderBrowseMenus() {
   renderArtistDropdown();
   renderPlaylistDropdown();
   renderMoreDropdown();
-  if (!shouldDeferSettingsRerender()) {
-    renderSettingsDropdown();
+  renderSettingsDropdown();
+  if (state.activeSettingsModal && !shouldDeferSettingsRerender()) {
+    renderSettingsSectionModal();
   }
   for (const dropdown of [el.albumDropdown, el.songsDropdown, el.artistDropdown, el.playlistDropdown, el.moreDropdown, el.settingsDropdown]) {
     dropdown.classList.toggle("is-open", dropdown.id === state.activeDropdown);
@@ -5648,7 +5807,7 @@ function renderBrowseMenus() {
   if (restoredDropdownNode && Number.isFinite(state.dropdownScrollTop[state.activeDropdown])) {
     getDropdownScrollHost(restoredDropdownNode).scrollTop = state.dropdownScrollTop[state.activeDropdown];
   }
-  if (state.activeDropdown === "settings-dropdown") {
+  if (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal) {
     restoreSettingsPickerScroll();
   }
 }
@@ -6042,6 +6201,7 @@ function snapshotAudioSettings() {
     dacHat: state.settings.dacHat,
     alsaDevice: state.settings.alsaDevice,
     mixer: state.settings.mixer,
+    mixerControl: state.settings.mixerControl || "",
     deviceAudioOutput: state.deviceAudioOutput
   };
 }
@@ -6059,6 +6219,7 @@ function isAudioSettingsDirty() {
     applied.dacHat !== draft.dacHat ||
     applied.alsaDevice !== draft.alsaDevice ||
     applied.mixer !== draft.mixer ||
+    (applied.mixerControl || "") !== (draft.mixerControl || "") ||
     applied.deviceAudioOutput !== draft.deviceAudioOutput
   );
 }
@@ -6116,18 +6277,288 @@ function renderSettingsPicker({ id, name, label, pickerKey, value, options }) {
   `;
 }
 
+const SETTINGS_MENU_ICONS = Object.freeze({
+  font: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>`,
+  library: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>`,
+  navidrome: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>`,
+  sources: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
+  audio: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6a1.4 1.4 0 0 1-1 .4H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`,
+  equalizer: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
+  network: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>`,
+  system: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>`
+});
+
+function renderSettingsMenuItem(section, label) {
+  return `
+    <button class="browse-dropdown-item settings-menu-item ${state.activeSettingsModal === section ? "is-selected" : ""}" type="button" data-action="open-settings-section" data-section="${escapeHtml(section)}">
+      <span class="settings-menu-row">
+        <span class="settings-menu-icon">${SETTINGS_MENU_ICONS[section] || ""}</span>
+        <span class="browse-dropdown-label">${escapeHtml(label)}</span>
+      </span>
+    </button>
+  `;
+}
+
 function renderSettingsDropdown() {
-  const fontPercent = Math.round(state.albumInfoFontScale * 100);
+  const eqOn = Boolean(state.equalizer.enabled);
+  const versionLabel = formatPiTunesVersionLabel(state.system.info?.pitunes || {});
+  el.settingsDropdown.innerHTML = `
+    <div class="settings-menu-list">
+      ${renderSettingsMenuItem("font", "Font")}
+      ${renderSettingsMenuItem("library", "Library")}
+      ${renderSettingsMenuItem("navidrome", "Navidrome")}
+      ${renderSettingsMenuItem("sources", "Sources")}
+      ${renderSettingsMenuItem("audio", "Audio")}
+      <div class="settings-menu-eq-wrap ${state.activeSettingsModal === "equalizer" ? "is-selected" : ""}">
+        <button class="browse-dropdown-item settings-menu-item settings-menu-eq-open" type="button" data-action="open-settings-section" data-section="equalizer">
+          <span class="settings-menu-row">
+            <span class="settings-menu-icon">${SETTINGS_MENU_ICONS.equalizer}</span>
+            <span class="browse-dropdown-label">Equalizer</span>
+          </span>
+        </button>
+        <button class="settings-eq-pill ${eqOn ? "is-on" : ""}" type="button" data-action="eq-quick-toggle" aria-pressed="${String(eqOn)}" title="Toggle Equalizer ${eqOn ? "Off" : "On"}">${eqOn ? "On" : "Off"}</button>
+      </div>
+      ${renderSettingsMenuItem("network", "Network")}
+      ${renderSettingsMenuItem("system", "System")}
+    </div>
+  `;
+  finalizeBrowseDropdown(el.settingsDropdown, "Settings", versionLabel);
+}
+
+function renderFontSettingsSection() {
+  const activeSizes = getEffectiveCaptionFontSizes();
+  return `
+    <div class="settings-modal-section">
+      <div class="settings-stack">
+        <div class="settings-summary">
+          <span class="browse-dropdown-label">Album Info Font</span>
+          <button class="settings-step-btn ${state.captionFontMode === "auto" ? "is-active" : ""}" type="button" data-action="caption-font-auto" aria-pressed="${state.captionFontMode === "auto"}">${state.captionFontMode === "auto" ? "Auto" : "Auto (Reset)"}</button>
+        </div>
+        ${[
+          ["title", "Title", activeSizes.title],
+          ["artist", "Artist / singer", activeSizes.artist],
+          ["album", "Album", activeSizes.album]
+        ].map(([key, label, px]) => `
+          <div class="settings-summary">
+            <span class="browse-dropdown-meta">${label}</span>
+            <div class="settings-stepper">
+              <button class="settings-step-btn" type="button" data-action="caption-font-down" data-line="${key}" ${px <= 10 ? "disabled" : ""}>-</button>
+              <span class="browse-dropdown-meta" style="min-width:44px;text-align:center;">${px} px</span>
+              <button class="settings-step-btn" type="button" data-action="caption-font-up" data-line="${key}" ${px >= 80 ? "disabled" : ""}>+</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderLibrarySettingsSection() {
+  return `
+    <form id="pitunes-settings-form" class="pitunes-settings-form settings-modal-form" autocomplete="off">
+      <div class="pitunes-settings-grid">
+        <label>
+          <span class="settings-label-with-info">
+            <span>Music source</span>
+            <span class="settings-info-icon" tabindex="0" role="img" aria-label="Choose music from internal storage, a USB-connected drive, or a mounted network share." title="Choose music from internal storage, a USB-connected drive, or a mounted network share.">
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
+            </span>
+          </span>
+          <div class="settings-path-row">
+            <input id="setting-music-path" name="music_directory" type="hidden" value="${escapeHtml(state.settings.musicDirectory)}">
+            <input type="hidden" name="visible" value="${escapeHtml(state.settings.visible)}">
+            <div id="setting-music-source-display" class="settings-path-display">${escapeHtml(storageSourceLabel(state.settings.storageSource))}</div>
+            <button class="settings-icon-btn" type="button" data-action="browse-music-folder" aria-label="Choose music library location" title="Choose Internal Storage, Local HDD / SSD, or Network Storage">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/>
+              </svg>
+            </button>
+          </div>
+        </label>
+        <div class="pitunes-settings-actions pitunes-folder-actions">
+          <button class="settings-step-btn" type="button" data-action="rescan-library">Rescan</button>
+          <button class="settings-step-btn" type="button" data-action="rebuild-artwork">Rebuild Art</button>
+        </div>
+        ${renderSourceScanStatus()}
+      </div>
+      <div class="browse-dropdown-section">
+        <button class="settings-step-btn settings-wide-action-btn" type="button" data-action="export-music-lists">Export music lists (CSV)</button>
+      </div>
+      <div id="settings-status" class="pitunes-settings-status">${escapeHtml(state.settingsStatus)}</div>
+    </form>
+  `;
+}
+
+function renderNavidromeSettingsSection() {
+  const nav = state.navidrome;
+  const statusLine = nav.message
+    || nav.error
+    || (nav.syncing
+      ? "Syncing Navidrome library..."
+      : nav.connected
+        ? `Connected${nav.serverVersion ? ` (${nav.serverVersion})` : ""} · ${nav.albumCount} albums · ${nav.trackCount} tracks`
+        : "Not connected");
+  return `
+    <div class="settings-modal-form pitunes-settings-grid">
+      <div class="settings-modal-intro">Connect to your Navidrome server via Subsonic API to stream albums, sync favourites, playlists, and radio stations.</div>
+      <label>
+        <span>Server URL</span>
+        <div class="settings-input-row">
+          <input id="nav-url-input" class="settings-text-input" type="url" value="${escapeHtml(nav.url)}" placeholder="https://music.example.com" spellcheck="false" autocomplete="off">
+        </div>
+      </label>
+      <label>
+        <span>Username</span>
+        <div class="settings-input-row">
+          <input id="nav-user-input" class="settings-text-input" type="text" value="${escapeHtml(nav.username)}" placeholder="Navidrome username" spellcheck="false" autocomplete="off">
+        </div>
+      </label>
+      <label>
+        <span>Password</span>
+        <div class="settings-input-row settings-password-row">
+          <input id="nav-pass-input" class="settings-text-input" type="${nav.showPassword ? "text" : "password"}" value="${escapeHtml(nav.password)}" placeholder="${nav.hasPassword ? "Saved on device (leave blank to keep)" : "Navidrome password"}" autocomplete="off" spellcheck="false">
+          <button class="settings-step-btn settings-password-toggle" type="button" data-action="nav-password-toggle">${nav.showPassword ? "Hide" : "Show"}</button>
+        </div>
+      </label>
+      <label>
+        <span>Library source</span>
+        <select id="nav-source-mode" class="settings-select" aria-label="Library source">
+          <option value="all" ${nav.sourceMode === "all" ? "selected" : ""}>All (Local + Navidrome)</option>
+          <option value="local" ${nav.sourceMode === "local" ? "selected" : ""}>Local only</option>
+          <option value="navidrome" ${nav.sourceMode === "navidrome" ? "selected" : ""}>Navidrome only</option>
+        </select>
+      </label>
+      <div class="pitunes-settings-actions">
+        <button class="settings-step-btn settings-primary-btn" type="button" data-action="nav-connect" ${nav.syncing ? "disabled" : ""}>Connect</button>
+        <button class="settings-step-btn" type="button" data-action="nav-sync" ${!nav.configured || nav.syncing ? "disabled" : ""}>Sync Now</button>
+        <button class="settings-step-btn pitunes-system-btn--danger" type="button" data-action="nav-disconnect" ${!nav.configured ? "disabled" : ""}>Disconnect</button>
+      </div>
+      <div class="pitunes-source-scan-status ${nav.syncing ? "is-running" : ""}" aria-live="polite">
+        <span class="scan-spinner" aria-hidden="true"></span>
+        <span>${escapeHtml(statusLine)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderSourcesSettingsSection() {
+  const cs = state.cloudSources;
+  const sources = cs.sources || [];
+  const selected = sources.find((s) => s.id === cs.selectedId) || sources[0] || null;
+  const selectedId = selected ? selected.id : "";
+  const isOAuthProvider = cs.provider === "drive" || cs.provider === "onedrive";
+  const signInLabel = cs.provider === "onedrive" ? "Sign in with Microsoft" : "Sign in with Google";
+  const oauthRunning = cs.oauthStatus === "running";
+  const isBrowsing = Boolean(cs.browsingSourceId && selected && cs.browsingSourceId === selected.id);
+  const statusMsg = cs.oauthMessage || cs.message || (!cs.rcloneAvailable && cs.loaded ? "Cloud streaming requires rclone on the device." : "");
+  return `
+    <div class="settings-modal-form pitunes-settings-grid">
+      <div class="settings-modal-intro">Stream read-only music directly from Google Drive, OneDrive, or your NAS.</div>
+      <label>
+        <span>Source type</span>
+        <select id="cloud-provider-select" class="settings-select" aria-label="Source type">
+          <option value="drive" ${cs.provider === "drive" ? "selected" : ""}>Google Drive</option>
+          <option value="onedrive" ${cs.provider === "onedrive" ? "selected" : ""}>OneDrive</option>
+          <option value="smb" ${cs.provider === "smb" ? "selected" : ""}>NAS (SMB)</option>
+        </select>
+      </label>
+      ${isOAuthProvider ? `
+        <div class="settings-inline-field">
+          <span class="settings-field-label">Account</span>
+          <div class="pitunes-settings-actions">
+            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-oauth-start" ${oauthRunning || !cs.rcloneAvailable ? "disabled" : ""}>${escapeHtml(signInLabel)}</button>
+            ${oauthRunning ? `<button class="settings-step-btn" type="button" data-action="cloud-oauth-cancel">Cancel</button>` : ""}
+            ${oauthRunning && cs.oauthUrl ? `<a class="settings-step-btn settings-link-btn" href="${escapeHtml(cs.oauthUrl)}" target="_blank" rel="noopener">Open Sign-in</a>` : ""}
+          </div>
+        </div>
+      ` : `
+        <div class="pitunes-settings-grid sources-smb-grid">
+          <label>
+            <span>Display name</span>
+            <input id="cloud-nas-name" class="settings-text-input" type="text" value="${escapeHtml(cs.nasName)}" placeholder="Home NAS" spellcheck="false" autocomplete="off">
+          </label>
+          <label>
+            <span>Host / IP</span>
+            <input id="cloud-nas-host" class="settings-text-input" type="text" value="${escapeHtml(cs.nasHost)}" placeholder="192.168.1.50 or nas.local" spellcheck="false" autocomplete="off">
+          </label>
+          <label>
+            <span>Username</span>
+            <input id="cloud-nas-user" class="settings-text-input" type="text" value="${escapeHtml(cs.nasUser)}" placeholder="NAS username" spellcheck="false" autocomplete="off">
+          </label>
+          <label>
+            <span>Password</span>
+            <div class="settings-input-row settings-password-row">
+              <input id="cloud-nas-pass" class="settings-text-input" type="${cs.nasShowPassword ? "text" : "password"}" value="${escapeHtml(cs.nasPassword)}" placeholder="NAS password" spellcheck="false" autocomplete="off">
+              <button class="settings-step-btn settings-password-toggle" type="button" data-action="cloud-nas-pass-toggle">${cs.nasShowPassword ? "Hide" : "Show"}</button>
+            </div>
+          </label>
+          <label>
+            <span>Domain (optional)</span>
+            <input id="cloud-nas-domain" class="settings-text-input" type="text" value="${escapeHtml(cs.nasDomain)}" placeholder="WORKGROUP" spellcheck="false" autocomplete="off">
+          </label>
+          <div class="pitunes-settings-actions">
+            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-nas-connect" ${cs.busy || !cs.rcloneAvailable ? "disabled" : ""}>${cs.busy ? "Connecting..." : "Connect NAS"}</button>
+          </div>
+        </div>
+      `}
+      <label>
+        <span>Connected</span>
+        <select id="cloud-connected-select" class="settings-select" aria-label="Connected sources" ${sources.length ? "" : "disabled"}>
+          ${sources.length
+            ? sources.map((src) => {
+                const suffix = src.active ? " (Active)" : src.folder ? ` · /${src.folder}` : "";
+                return `<option value="${escapeHtml(src.id)}" ${src.id === selectedId ? "selected" : ""}>${escapeHtml(src.name + suffix)}</option>`;
+              }).join("")
+            : `<option value="">No sources connected</option>`}
+        </select>
+      </label>
+      <div class="pitunes-settings-actions">
+        <button class="settings-step-btn" type="button" data-action="cloud-browse-open" ${!selectedId || cs.busy ? "disabled" : ""}>Browse folder</button>
+        <button class="settings-step-btn" type="button" data-action="cloud-refresh" ${cs.busy ? "disabled" : ""}>Refresh</button>
+        <button class="settings-step-btn pitunes-system-btn--danger" type="button" data-action="cloud-remove" ${!selectedId || cs.busy ? "disabled" : ""}>Remove</button>
+      </div>
+      ${isBrowsing ? `
+        <div class="sources-folder-browser">
+          <div class="sources-folder-bar">
+            <span class="sources-folder-path" title="${escapeHtml(cs.browsePath || "/")}">/${escapeHtml(cs.browsePath || "")}</span>
+            <div class="sources-folder-nav">
+              <button class="settings-step-btn" type="button" data-action="cloud-browse-root" ${cs.browseLoading ? "disabled" : ""}>Root</button>
+              <button class="settings-step-btn" type="button" data-action="cloud-browse-up" ${cs.browseLoading || !cs.browsePath ? "disabled" : ""}>Up</button>
+              <button class="settings-step-btn" type="button" data-action="cloud-browse-reload" ${cs.browseLoading ? "disabled" : ""}>Refresh</button>
+            </div>
+          </div>
+          <div class="sources-folder-meta">${cs.browseLoading ? "Loading remote folders..." : `${cs.browseMusicCount} audio ${cs.browseMusicCount === 1 ? "file" : "files"} in this folder`}</div>
+          <div class="sources-folder-list" role="listbox" aria-label="Remote folders">
+            ${cs.browseLoading
+              ? `<div class="wifi-network-empty">Loading...</div>`
+              : cs.browseDirectories.length
+                ? cs.browseDirectories.map((dir) => `
+                  <button class="sources-folder-item" type="button" data-action="cloud-browse-enter" data-dir="${escapeHtml(dir)}">
+                    <span>${escapeHtml(dir)}</span>
+                    <span class="sources-folder-chevron">›</span>
+                  </button>
+                `).join("")
+                : `<div class="wifi-network-empty">No subfolders here.</div>`}
+          </div>
+          <div class="pitunes-settings-actions">
+            <button class="settings-step-btn settings-primary-btn" type="button" data-action="cloud-activate" ${cs.busy || cs.browseLoading ? "disabled" : ""}>Stream this folder</button>
+          </div>
+        </div>
+      ` : ""}
+      ${statusMsg ? `<div class="pitunes-source-scan-status ${oauthRunning || cs.busy ? "is-running" : ""}" aria-live="polite"><span class="scan-spinner" aria-hidden="true"></span><span>${escapeHtml(statusMsg)}</span></div>` : ""}
+    </div>
+  `;
+}
+
+function renderAudioSettingsSection() {
   const audioOptions = state.audioDevices.length
     ? state.audioDevices
     : [{ alsa: state.settings.alsaDevice || "default", label: "default - ALSA default output" }];
-  const routeOptions = [
-    [BROWSER_OUTPUT_ROUTE, "Browser / This Device"],
-    ["hdmi", "HDMI"],
-    ["headphones", "3.5 mm Headphones"],
-    ["usb-dac", "USB DAC"],
-    ["dac-hat", "DAC HAT (I2S)"]
-  ];
+  const routeOptions = [[BROWSER_OUTPUT_ROUTE, "Browser / This Device"], ...(
+    state.audioRoutes.length
+      ? state.audioRoutes.map(({ id, label }) => [id, label])
+      : [["hdmi", "HDMI"], ["headphones", "3.5 mm Headphones"], ["usb-dac", "USB DAC"], ["dac-hat", "DAC HAT (I2S)"]]
+  )];
   const showHatPicker = state.settings.audioOutput === "dac-hat" && state.settings.audioOutput !== BROWSER_OUTPUT_ROUTE;
   const hatOptions = (state.dacHats.length
     ? [{ id: "", label: "Select DAC HAT model..." }, ...state.dacHats]
@@ -6143,12 +6574,165 @@ function renderSettingsDropdown() {
     { value: "none", label: "Bit-perfect/no mixer" },
     { value: "hardware", label: "Hardware mixer" }
   ];
-  el.settingsDropdown.innerHTML = `
-    <span class="pitunes-settings-version">${escapeHtml(formatPiTunesVersionLabel(state.system.info?.pitunes || {}))}</span>
-    <form id="pitunes-settings-form" class="pitunes-settings-form" autocomplete="off">
-      <div class="browse-dropdown-section pitunes-system-controls">
+  const selectedDevice = state.audioDevices.find((d) => d.alsa === state.settings.alsaDevice)
+    || state.audioDevices.find((d) => d.alsa === "default")?.resolved_device
+    || null;
+  const resolvedPcDevice = selectedDevice?.resolved_device || selectedDevice;
+  const hwVolumeControls = (resolvedPcDevice?.controls || []).filter((c) => c.volume);
+  const showHwMixerControl = state.audioPlatform === "pc" && !isBrowserPlayback() && state.settings.mixer === "hardware" && hwVolumeControls.length > 0;
+  const pcAnalogueControls = state.audioPlatform === "pc" && !isBrowserPlayback() && resolvedPcDevice?.kind === "analog"
+    ? (resolvedPcDevice.controls || []).filter((c) => c.level || c.name === "Auto-Mute Mode")
+    : [];
+
+  return `
+    <form id="pitunes-settings-form" class="pitunes-settings-form settings-modal-form" autocomplete="off">
+      <input id="setting-music-path" name="music_directory" type="hidden" value="${escapeHtml(state.settings.musicDirectory)}">
+      <div class="pitunes-settings-grid">
+        ${renderSettingsPicker({
+          id: "audio-output-route",
+          name: "audio_output",
+          label: "Output route",
+          pickerKey: "audio-output-route",
+          value: state.settings.audioOutput,
+          options: routePickerOptions
+        })}
+        ${showHatPicker ? renderSettingsPicker({
+          id: "dac-hat-model",
+          name: "dac_hat",
+          label: "DAC HAT model",
+          pickerKey: "dac-hat-model",
+          value: state.settings.dacHat,
+          options: hatOptions
+        }) : ""}
+        ${!isBrowserPlayback() ? renderSettingsPicker({
+          id: "audio-output-device",
+          name: "alsa_device",
+          label: "ALSA device",
+          pickerKey: "audio-output-device",
+          value: state.settings.alsaDevice,
+          options: audioPickerOptions
+        }) : ""}
+        ${!isBrowserPlayback() ? renderSettingsPicker({
+          id: "audio-output-mixer",
+          name: "mixer",
+          label: "Mixer type",
+          pickerKey: "audio-output-mixer",
+          value: state.settings.mixer,
+          options: mixerPickerOptions
+        }) : ""}
+        ${showHwMixerControl ? `
+          <label>
+            <span>Hardware mixer control</span>
+            <select id="audio-mixer-control" class="settings-select" aria-label="Hardware mixer control">
+              <option value="">Automatic</option>
+              ${hwVolumeControls.map((c) => `<option value="${escapeHtml(c.name)}" ${state.settings.mixerControl === c.name ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+            </select>
+          </label>
+        ` : ""}
+        <label>
+          <span>Visible covers</span>
+          <input id="setting-visible" name="visible" type="number" min="0" max="240" step="2" value="${escapeHtml(state.settings.visible)}" title="0 = auto by screen width">
+        </label>
+        <div class="pitunes-settings-actions pitunes-audio-apply-row">
+          <button class="settings-step-btn settings-primary-btn" type="button" data-action="apply-audio-output" ${isAudioSettingsDirty() ? "" : "disabled"}>Save Output</button>
+          <button class="settings-step-btn" type="button" data-action="refresh-audio">Refresh Devices</button>
+          ${state.audioPlatform === "pc" && !isBrowserPlayback() ? `<button class="settings-step-btn" type="button" data-action="test-pc-audio">Test Sound</button>` : ""}
+        </div>
+      </div>
+      ${pcAnalogueControls.length ? `
+        <div class="browse-dropdown-section pc-mixer-section">
+          <div class="settings-summary">
+            <span class="browse-dropdown-label">Hardware Output Controls</span>
+            <span class="browse-dropdown-meta">${escapeHtml(resolvedPcDevice.label || "")}</span>
+          </div>
+          <div class="pc-mixer-grid">
+            ${pcAnalogueControls.map((ctrl) => {
+              if (ctrl.name === "Auto-Mute Mode") {
+                const enabled = ctrl.state === "Enabled";
+                return `
+                  <div class="pc-mixer-row">
+                    <span>Auto-Mute Mode</span>
+                    <button class="settings-step-btn ${enabled ? "is-active" : ""}" type="button" data-action="pc-mixer-toggle" data-control="${escapeHtml(ctrl.name)}" data-state="${enabled ? "Disabled" : "Enabled"}">${enabled ? "Enabled" : "Disabled"}</button>
+                  </div>
+                `;
+              }
+              const isOn = !ctrl.state || ctrl.state.includes("on");
+              return `
+                <div class="pc-mixer-row">
+                  <span>${escapeHtml(ctrl.name)}${ctrl.percent != null ? ` (${ctrl.percent}%)` : ""}</span>
+                  <div class="pc-mixer-controls">
+                    ${ctrl.switch ? `<button class="settings-step-btn ${isOn ? "is-active" : ""}" type="button" data-action="pc-mixer-toggle" data-control="${escapeHtml(ctrl.name)}" data-state="${isOn ? "mute" : "unmute"}">${isOn ? "On" : "Muted"}</button>` : ""}
+                    ${ctrl.volume ? `<input class="pc-mixer-range" type="range" min="0" max="100" value="${ctrl.percent ?? 100}" data-pc-mixer-control="${escapeHtml(ctrl.name)}" aria-label="${escapeHtml(ctrl.name)} volume">` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      ` : ""}
+      <div id="settings-status" class="pitunes-settings-status">${escapeHtml(state.settingsStatus)}</div>
+    </form>
+  `;
+}
+
+function renderEqualizerSettingsSection() {
+  const eq = state.equalizer;
+  const presets = [...EQ_BUILT_IN_PRESETS, ...(eq.custom || [])];
+  const isCustomPreset = Boolean((eq.custom || []).find((p) => p.id === eq.presetId));
+  const engineHint = isBrowserPlayback()
+    ? "Browser Web Audio 10-band EQ (transparent unity bypass when Off)"
+    : eq.supported
+      ? "Linux ALSA 10-band EQ (bit-direct bypass when Off)"
+      : "Browser mode EQ active; hardware ALSA EQ requires libasound2-plugin-equal";
+  const formatDb = (val) => `${val > 0 ? "+" : ""}${Number(val).toFixed(1).replace(/\.0$/, "")} dB`;
+  return `
+    <div class="eq-modal-wrap">
+      <div class="eq-toolbar">
+        <button class="settings-step-btn eq-power-btn ${eq.enabled ? "is-on" : ""}" type="button" data-action="eq-toggle" aria-pressed="${String(eq.enabled)}">${eq.enabled ? "EQ On" : "EQ Off"}</button>
+        <select id="eq-preset-select" class="settings-select eq-preset-select" aria-label="Equalizer preset">
+          <option value="" ${!eq.presetId ? "selected" : ""}>Custom</option>
+          ${presets.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === eq.presetId ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+        </select>
+        <button class="settings-step-btn" type="button" data-action="eq-reset">Reset</button>
+        ${isCustomPreset ? `<button class="settings-step-btn pitunes-system-btn--danger" type="button" data-action="eq-delete-preset">Delete</button>` : ""}
+      </div>
+      <div class="eq-bands-grid ${eq.enabled ? "" : "is-bypassed"}">
+        <div class="eq-band-col eq-preamp-col">
+          <span class="eq-band-db" data-eq-preamp-label>${escapeHtml(formatDb(eq.preamp))}</span>
+          <div class="eq-slider-shell">
+            <input class="eq-slider" type="range" min="-12" max="6" step="0.5" value="${eq.preamp}" data-eq-preamp="1" aria-label="Preamp" style="--eq-progress:${((eq.preamp + 12) / 18) * 100}%">
+          </div>
+          <span class="eq-band-freq">Pre</span>
+        </div>
+        ${EQ_BAND_LABELS.map((label, idx) => {
+          const val = Number(eq.bands[idx] || 0);
+          return `
+            <div class="eq-band-col">
+              <span class="eq-band-db" data-eq-band-label="${idx}">${escapeHtml(formatDb(val))}</span>
+              <div class="eq-slider-shell">
+                <input class="eq-slider" type="range" min="-12" max="12" step="0.5" value="${val}" data-eq-band="${idx}" aria-label="${label} Hz" style="--eq-progress:${((val + 12) / 24) * 100}%">
+              </div>
+              <span class="eq-band-freq">${label}</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+      <div class="eq-save-row">
+        <input id="eq-save-name-input" class="settings-text-input" type="text" maxlength="40" value="${escapeHtml(eq.savingName || "")}" placeholder="New preset name..." spellcheck="false" autocomplete="off">
+        <button class="settings-step-btn" type="button" data-action="eq-save-preset">Save Preset</button>
+      </div>
+      <div class="pitunes-settings-status">${escapeHtml(eq.message || engineHint)}</div>
+    </div>
+  `;
+}
+
+function renderSystemSettingsSection() {
+  const versionLabel = formatPiTunesVersionLabel(state.system.info?.pitunes || {});
+  return `
+    <div class="settings-modal-form">
+      <div class="pitunes-system-controls">
         <div class="settings-summary pitunes-system-header">
-          <span class="browse-dropdown-label">System</span>
+          <span class="browse-dropdown-label">PiTunes ${escapeHtml(versionLabel)}</span>
         </div>
         <div class="pitunes-system-actions">
           <button class="settings-step-btn pitunes-system-btn" type="button" data-action="system-about">
@@ -6179,106 +6763,6 @@ function renderSettingsDropdown() {
           <span>${escapeHtml(systemUpdateStatusText())}</span>
         </div>
       </div>
-      ${renderWifiSettingsSection()}
-
-      <div class="browse-dropdown-section">
-        <div class="settings-stack">
-          <div class="settings-summary">
-            <span class="browse-dropdown-label">Album Info Font</span>
-            <button class="settings-step-btn ${state.captionFontMode === "auto" ? "is-active" : ""}" type="button" data-action="caption-font-auto" aria-pressed="${state.captionFontMode === "auto"}">${state.captionFontMode === "auto" ? "Auto" : "Auto (Reset)"}</button>
-          </div>
-          ${(() => {
-            const activeSizes = getEffectiveCaptionFontSizes();
-            return [
-              ["title", "Title", activeSizes.title],
-              ["artist", "Artist / singer", activeSizes.artist],
-              ["album", "Album", activeSizes.album]
-            ];
-          })().map(([key, label, px]) => `
-            <div class="settings-summary">
-              <span class="browse-dropdown-meta">${label}</span>
-              <div class="settings-stepper">
-                <button class="settings-step-btn" type="button" data-action="caption-font-down" data-line="${key}" ${px <= 10 ? "disabled" : ""}>-</button>
-                <span class="browse-dropdown-meta" style="min-width:44px;text-align:center;">${px} px</span>
-                <button class="settings-step-btn" type="button" data-action="caption-font-up" data-line="${key}" ${px >= 80 ? "disabled" : ""}>+</button>
-              </div>
-            </div>
-          `).join("")}
-        </div>
-      </div>
-
-      <div class="browse-dropdown-section pitunes-settings-grid">
-        <label>
-          <span class="settings-label-with-info">
-            <span>Music source</span>
-            <span class="settings-info-icon" tabindex="0" role="img" aria-label="Choose music from internal storage, a USB-connected drive, or a mounted network share." title="Choose music from internal storage, a USB-connected drive, or a mounted network share.">
-              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
-            </span>
-          </span>
-          <div class="settings-path-row">
-            <input id="setting-music-path" name="music_directory" type="hidden" value="${escapeHtml(state.settings.musicDirectory)}">
-            <div id="setting-music-source-display" class="settings-path-display">${escapeHtml(storageSourceLabel(state.settings.storageSource))}</div>
-            <button class="settings-icon-btn" type="button" data-action="browse-music-folder" aria-label="Choose music library location" title="Choose Internal Storage, Local HDD / SSD, or Network Storage">
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/>
-              </svg>
-            </button>
-          </div>
-        </label>
-        <div class="pitunes-settings-actions pitunes-folder-actions">
-          <button class="settings-step-btn" type="button" data-action="rescan-library">Rescan</button>
-          <button class="settings-step-btn" type="button" data-action="rebuild-artwork">Rebuild Art</button>
-        </div>
-        ${renderSourceScanStatus()}
-      </div>
-
-      <div class="browse-dropdown-section pitunes-settings-grid">
-        ${renderSettingsPicker({
-          id: "audio-output-route",
-          name: "audio_output",
-          label: "Output route",
-          pickerKey: "audio-output-route",
-          value: state.settings.audioOutput,
-          options: routePickerOptions
-        })}
-        ${
-          showHatPicker
-            ? renderSettingsPicker({
-                id: "dac-hat-model",
-                name: "dac_hat",
-                label: "DAC HAT model",
-                pickerKey: "dac-hat-model",
-                value: state.settings.dacHat,
-                options: hatOptions
-              })
-            : ""
-        }
-        ${renderSettingsPicker({
-          id: "audio-output-device",
-          name: "alsa_device",
-          label: "ALSA device",
-          pickerKey: "audio-output-device",
-          value: state.settings.alsaDevice,
-          options: audioPickerOptions
-        })}
-        ${renderSettingsPicker({
-          id: "audio-output-mixer",
-          name: "mixer",
-          label: "Mixer type",
-          pickerKey: "audio-output-mixer",
-          value: state.settings.mixer,
-          options: mixerPickerOptions
-        })}
-        <label>
-          <span>Visible covers</span>
-          <input id="setting-visible" name="visible" type="number" min="0" max="240" step="2" value="${escapeHtml(state.settings.visible)}" title="0 = auto by screen width">
-        </label>
-        <div class="pitunes-settings-actions pitunes-audio-apply-row">
-          <button class="settings-step-btn" type="button" data-action="apply-audio-output" ${isAudioSettingsDirty() ? "" : "disabled"}>Save Output</button>
-          <button class="settings-step-btn" type="button" data-action="refresh-audio">Refresh Devices</button>
-        </div>
-      </div>
-
       <div class="browse-dropdown-section">
         <div class="settings-summary">
           <span class="browse-dropdown-label">Services</span>
@@ -6291,18 +6775,65 @@ function renderSettingsDropdown() {
           ${renderServiceControl("kiosk", "Kiosk")}
         </div>
       </div>
-
-      <div class="browse-dropdown-section">
-        <button class="browse-dropdown-item" type="button" data-action="export-music-lists">
-          <span class="browse-dropdown-label">Export music lists</span>
-          <span class="browse-dropdown-meta">Favourite songs, albums, and playlists</span>
-        </button>
-      </div>
-
       <div id="settings-status" class="pitunes-settings-status">${escapeHtml(state.settingsStatus)}</div>
-    </form>
+    </div>
   `;
-  finalizeBrowseDropdown(el.settingsDropdown, "Settings");
+}
+
+function renderSettingsSectionModal() {
+  if (!el.settingsSectionModal || !el.settingsSectionBody) return;
+  const section = state.activeSettingsModal;
+  if (!section) {
+    el.settingsSectionModal.classList.add("hidden");
+    el.settingsSectionModal.setAttribute("aria-hidden", "true");
+    return;
+  }
+  const scrollTop = el.settingsSectionBody.scrollTop || 0;
+  if (el.settingsSectionTitle) {
+    el.settingsSectionTitle.textContent = SETTINGS_SECTION_TITLES[section] || "Settings";
+  }
+  el.settingsSectionCard?.classList.toggle("is-equalizer", section === "equalizer");
+  el.settingsSectionCard?.classList.toggle("is-sources", section === "sources");
+  let html = "";
+  if (section === "font") html = renderFontSettingsSection();
+  else if (section === "library") html = renderLibrarySettingsSection();
+  else if (section === "navidrome") html = renderNavidromeSettingsSection();
+  else if (section === "sources") html = renderSourcesSettingsSection();
+  else if (section === "audio") html = renderAudioSettingsSection();
+  else if (section === "equalizer") html = renderEqualizerSettingsSection();
+  else if (section === "network") html = `<div class="settings-modal-form">${renderWifiSettingsSection()}</div>`;
+  else if (section === "system") html = renderSystemSettingsSection();
+  el.settingsSectionBody.innerHTML = html;
+  el.settingsSectionModal.classList.remove("hidden");
+  el.settingsSectionModal.setAttribute("aria-hidden", "false");
+  el.settingsSectionBody.scrollTop = scrollTop;
+}
+
+function openSettingsSection(section) {
+  if (!SETTINGS_SECTION_TITLES[section]) return;
+  state.activeDropdown = null;
+  state.settingsOpenPicker = "";
+  state.activeSettingsModal = section;
+  renderBrowseMenus();
+  renderSettingsSectionModal();
+  if (section === "navidrome") {
+    refreshNavidromeStatus().then(() => renderSettingsSectionModal()).catch(() => {});
+  } else if (section === "sources") {
+    refreshCloudSources().then(() => renderSettingsSectionModal()).catch(() => {});
+  } else if (section === "equalizer") {
+    refreshEqualizerState().then(() => renderSettingsSectionModal()).catch(() => {});
+  } else {
+    refreshSettingsData({ render: true }).catch(() => {});
+  }
+}
+
+function closeSettingsSection() {
+  if (!state.activeSettingsModal) return;
+  state.activeSettingsModal = "";
+  state.settingsOpenPicker = "";
+  el.settingsSectionModal?.classList.add("hidden");
+  el.settingsSectionModal?.setAttribute("aria-hidden", "true");
+  renderBrowseMenus();
 }
 
 function isWifiStationConnected(station = state.wifi.status?.station || {}) {
@@ -6326,6 +6857,24 @@ function wifiUiSnapshot() {
   });
 }
 
+function renderWifiDiagnosticsBanner() {
+  const diag = state.wifi.status?.diagnostics;
+  if (!diag) return "";
+  const notes = [];
+  if (diag.hard_blocked) notes.push("Hardware Wi-Fi radio switch is turned off.");
+  else if (diag.soft_blocked || diag.radio === "disabled") notes.push("Wi-Fi radio is software-disabled.");
+  if (!diag.interface) {
+    if (diag.pci_devices?.length) {
+      const ids = diag.pci_devices.map((d) => d.id).join(", ");
+      notes.push(`Wi-Fi hardware detected (${ids}) but no wireless interface is active.${diag.b43_loaded && !diag.b43_ucode15_present ? " Missing Broadcom b43 firmware." : ""}`);
+    } else {
+      notes.push("No Wi-Fi adapter detected on this device.");
+    }
+  }
+  if (!notes.length) return "";
+  return `<div class="settings-diag-banner">${escapeHtml(notes.join(" "))}</div>`;
+}
+
 function renderWifiSettingsSection() {
   const wifiConnectionStatus = state.wifi.status?.connection?.status || "idle";
   const wifiConnecting = wifiConnectionStatus === "queued" || wifiConnectionStatus === "connecting";
@@ -6344,6 +6893,7 @@ function renderWifiSettingsSection() {
           ${renderNetworkStatusRow("WiFi", state.wifi.status?.station, state.wifi.status?.station?.configured ? "Saved / disconnected" : "Disconnected")}
           ${renderNetworkStatusRow("Hotspot", state.wifi.status?.hotspot, "Off")}
         </div>
+        ${renderWifiDiagnosticsBanner()}
         ${wifiConnected ? renderWifiConnectedCard(station, showWifiSetup) : ""}
         ${showWifiSetup ? renderWifiSetupForm(wifiConnecting, wifiConnected) : ""}
         <div class="pitunes-wifi-message">${escapeHtml(state.wifi.message)}</div>
@@ -6646,7 +7196,8 @@ async function browseFolder(path) {
 }
 
 function getSettingsFormPath() {
-  const input = el.settingsDropdown.querySelector("#setting-music-path");
+  const root = getSettingsUiContainer();
+  const input = root?.querySelector("#setting-music-path");
   return String(input?.value || state.settings.musicDirectory || "/mnt/music").trim() || "/mnt/music";
 }
 
@@ -6656,11 +7207,12 @@ async function applySelectedMusicFolder(path) {
   state.settings.musicDirectory = nextPath;
   state.settings.storageSource = state.folderBrowser.selectedSource || "local";
   state.settings.localDevice = state.folderBrowser.selectedDevice || "";
-  const input = el.settingsDropdown.querySelector("#setting-music-path");
+  const root = getSettingsUiContainer();
+  const input = root?.querySelector("#setting-music-path");
   if (input) input.value = nextPath;
-  const sourceDisplay = el.settingsDropdown.querySelector("#setting-music-source-display");
+  const sourceDisplay = root?.querySelector("#setting-music-source-display");
   if (sourceDisplay) sourceDisplay.textContent = storageSourceLabel(state.settings.storageSource);
-  const form = el.settingsDropdown.querySelector("#pitunes-settings-form");
+  const form = root?.querySelector("#pitunes-settings-form");
   if (form) {
     await saveSettings(form, { message: "Music source saved. Library scan started.", render: false, skipAudioOutput: true });
   }
@@ -6672,7 +7224,7 @@ async function applySelectedMusicFolder(path) {
     lastError: ""
   };
   state.settingsStatus = "Music source saved. Library scan started.";
-  const status = el.settingsDropdown.querySelector("#settings-status");
+  const status = root?.querySelector("#settings-status");
   if (status) status.textContent = state.settingsStatus;
   closeFolderBrowser();
   renderBrowseMenus();
@@ -6885,7 +7437,53 @@ function endRadioInternetSearch() {
   }
 }
 
-function setSearchOpen(open) {
+let searchShelf = null;
+let searchRevision = 0;
+
+function searchMatchRank(title, query) {
+  const text = String(title || "").trim().toLocaleLowerCase();
+  if (text === query) return 0;
+  if (text.startsWith(query)) return 1;
+  for (const match of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    if (text.startsWith(query, match.index)) return 2;
+  }
+  return text.includes(query) ? 3 : 4;
+}
+
+function restoreSearchShelf(selected = null) {
+  if (!searchShelf || state.mode !== BROWSE_MODE.SEARCH) return;
+  const { mode, entries, total, textures, browseIndex } = searchShelf;
+  Object.assign(state, { mode, entries, total, textures, browseIndex });
+  if (selected) {
+    const index = entries.findIndex((entry) => entry.id === selected.id && entry.kind === selected.kind);
+    if (index >= 0) state.browseIndex = index;
+    else {
+      state.entries = [selected, ...entries];
+      state.total = Math.max(total, state.entries.length);
+      state.textures = [null, ...textures];
+      state.browseIndex = 0;
+    }
+  }
+  state.texturePromises.clear();
+  presentLibraryEntries({ jump: true });
+}
+
+function setSearchOpen(open, selected = null) {
+  if (open && !state.radioInternetSearch && !state.searchOpen) {
+    searchShelf = {
+      mode: state.mode, entries: state.entries, total: state.total,
+      textures: state.textures, browseIndex: state.browseIndex
+    };
+  }
+  if (!open) {
+    window.clearTimeout(searchTimer);
+    searchRevision++;
+    restoreSearchShelf(selected);
+    searchShelf = null;
+    state.searchQuery = "";
+    state.searchLoading = false;
+    el.searchInput.value = "";
+  }
   if (!open && state.radioInternetSearch) {
     endRadioInternetSearch();
   }
@@ -7019,6 +7617,7 @@ function renderRadioSearchResults(entries, loading, errorMessage = "") {
   return entries.map((entry, index) => {
     const streamInfo = formatRadioSearchStreamInfo(entry);
     const menuOpen = state.activeRadioSearchMenuIndex === index;
+    const saved = isRadioStationSaved(entry);
     const rowClass = streamInfo ? "search-result-radio" : "search-result-radio search-result-radio-no-detail";
     return `
     <div class="search-result search-result-item ${rowClass} ${menuOpen ? "is-menu-open" : ""}" data-index="${index}">
@@ -7029,6 +7628,12 @@ function renderRadioSearchResults(entries, loading, errorMessage = "") {
       </button>
       ${renderRadioSearchLogo(entry)}
       <div class="search-result-actions ${menuOpen ? "is-menu-open" : ""}">
+        <button class="song-menu-btn search-radio-menu-btn" type="button" data-action="play-radio-search" data-index="${index}" aria-label="Play station">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button class="song-menu-btn search-radio-menu-btn search-radio-heart" type="button" data-action="toggle-saved-radio" data-index="${index}" aria-label="${saved ? "Remove saved station" : "Save station"}" aria-pressed="${saved}">
+          <span aria-hidden="true">${saved ? "♥" : "♡"}</span>
+        </button>
         <button class="song-menu-btn search-radio-menu-btn" type="button" data-action="toggle-radio-search-menu" data-index="${index}" aria-label="Station actions" aria-expanded="${menuOpen ? "true" : "false"}">
           ${RADIO_SEARCH_MENU_ICON}
         </button>
@@ -7061,6 +7666,9 @@ async function handleSearchResultsClick(event) {
         await playRadio(entry);
       } else if (action === "toggle-favourite") {
         await toggleRadioFavourite(entry);
+      } else if (action === "toggle-saved-radio") {
+        if (isRadioStationSaved(entry)) await removeRadioStationFromLibrary(entry);
+        else await saveRadioStationFromSearch(entry);
       } else if (action === "save-radio") {
         await saveRadioStationFromSearch(entry, false);
       } else if (action === "more-info") {
@@ -7079,8 +7687,9 @@ async function handleSearchResultsClick(event) {
   const row = event.target.closest(".search-result");
   if (!row) return;
   const index = Number(row.dataset.index || 0);
-  navigateBrowseTo(index);
-  setSearchOpen(false);
+  if (!state.searchLoading && state.mode === BROWSE_MODE.SEARCH) {
+    setSearchOpen(false, state.entries[index]);
+  }
 }
 
 function renderSearchPanel() {
@@ -7120,7 +7729,8 @@ function renderSearchPanel() {
     return;
   }
   const loadingLabel = state.searchLoading ? "Searching..." : "No results.";
-  el.searchResults.innerHTML = state.entries.slice(0, 80).map((entry, index) => {
+  const results = state.mode === BROWSE_MODE.SEARCH && !state.searchLoading ? state.entries : [];
+  el.searchResults.innerHTML = results.slice(0, 80).map((entry, index) => {
     const typeLabel = entry.kind === "song" ? "Song" : entry.kind === "radio" ? "Radio" : "Album";
     return `
     <button class="search-result search-result-item" type="button" data-index="${index}">
@@ -7385,7 +7995,8 @@ async function runRadioSearch(query, { append = false } = {}) {
     renderSearchPanel();
     return;
   }
-  const offset = append ? state.searchResults.length : 0;
+  const revision = ++searchRevision;
+  const offset = append ? state.radioSearchOffset : 0;
   if (append) {
     state.radioSearchLoadingMore = true;
   } else {
@@ -7399,7 +8010,9 @@ async function runRadioSearch(query, { append = false } = {}) {
     const data = await apiGet(
       `/api/library/radio/search?q=${encodeURIComponent(trimmed)}&limit=${RADIO_SEARCH_PAGE_SIZE}&offset=${offset}`
     );
+    if (revision !== searchRevision || !state.radioInternetSearch) return;
     const stations = (data.stations || []).map(normalizeRadioStation);
+    state.radioSearchOffset = offset + RADIO_SEARCH_PAGE_SIZE;
     if (append) {
       const seen = new Set(state.searchResults.map((entry) => entry.id));
       for (const station of stations) {
@@ -7410,6 +8023,8 @@ async function runRadioSearch(query, { append = false } = {}) {
     } else {
       state.searchResults = stations;
     }
+    const needle = trimmed.toLocaleLowerCase();
+    state.searchResults.sort((a, b) => searchMatchRank(a.title, needle) - searchMatchRank(b.title, needle));
     state.radioSearchHasMore = Boolean(data.hasMore);
     if (!state.searchResults.length && !append) {
       state.radioSearchError = data.error || "No stations found. Try a different search.";
@@ -7417,6 +8032,7 @@ async function runRadioSearch(query, { append = false } = {}) {
       state.radioSearchError = "";
     }
   } catch (error) {
+    if (revision !== searchRevision) return;
     if (!append) {
       state.searchResults = [];
       state.radioSearchHasMore = false;
@@ -7425,10 +8041,12 @@ async function runRadioSearch(query, { append = false } = {}) {
         : `Search failed: ${error.message || "network error"}. Run scripts\\start-mock.ps1 and open http://127.0.0.1:8095`;
     }
   } finally {
-    state.radioSearchLoading = false;
-    state.radioSearchLoadingMore = false;
-    state.searchLoading = false;
-    renderSearchPanel();
+    if (revision === searchRevision) {
+      state.radioSearchLoading = false;
+      state.radioSearchLoadingMore = false;
+      state.searchLoading = false;
+      renderSearchPanel();
+    }
   }
 }
 
@@ -7438,33 +8056,53 @@ async function loadMoreRadioSearch() {
 }
 
 async function runSearch() {
+  if (!state.searchOpen) return;
   const query = state.searchQuery.trim();
   if (state.radioInternetSearch) {
     await runRadioSearch(query);
     return;
   }
+  const shelf = searchShelf;
+  if (!shelf) return;
+  const revision = ++searchRevision;
   if (!query) {
-    await loadAlbums({ resetIndex: true, filter: "", mode: BROWSE_MODE.ALBUM });
+    restoreSearchShelf();
+    state.searchLoading = false;
     renderSearchPanel();
     return;
   }
   state.searchLoading = true;
   renderSearchPanel();
   try {
-    const data = await apiGet(`/api/search?q=${encodeURIComponent(query)}&limit=200`);
-    const albums = (data.albums || []).map(normalizeAlbum);
-    const tracks = (data.tracks || []).map(normalizeTrack);
+    const needle = query.toLocaleLowerCase();
+    const local = shelf.entries.filter((entry) => searchMatchRank(entry.title, needle) < 4);
+    const globalAlbums = shelf.mode === BROWSE_MODE.ALBUM && state.albumBrowseScope !== "favourite";
+    const globalSongs = shelf.mode === BROWSE_MODE.SONGS && state.songsBrowseScope !== "favourite";
+    if (globalAlbums || globalSongs) {
+      const data = await apiGet("/api/search?q=" + encodeURIComponent(query) + "&limit=200");
+      const remote = globalAlbums || state.songsDisplayMode === "album"
+        ? (data.albums || []).map(normalizeAlbum)
+        : (data.tracks || []).map(normalizeTrack);
+      const seen = new Set(local.map((entry) => entry.id));
+      local.push(...remote.filter((entry) => !seen.has(entry.id)));
+    }
+    if (revision !== searchRevision || query !== state.searchQuery.trim() ||
+        shelf !== searchShelf || !state.searchOpen || state.radioInternetSearch) return;
     state.mode = BROWSE_MODE.SEARCH;
-    state.entries = [...albums, ...tracks];
+    state.entries = local.sort((a, b) => searchMatchRank(a.title, needle) - searchMatchRank(b.title, needle) ||
+      a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
     state.total = state.entries.length;
     state.textures = [];
     state.texturePromises.clear();
     state.browseIndex = 0;
-    syncAlbumSlides({ jump: true });
-    updateBrowseSummary(true);
+    presentLibraryEntries({ jump: true });
+  } catch (error) {
+    if (revision === searchRevision) showError(error);
   } finally {
-    state.searchLoading = false;
-    renderSearchPanel();
+    if (revision === searchRevision) {
+      state.searchLoading = false;
+      renderSearchPanel();
+    }
   }
 }
 
@@ -8053,6 +8691,13 @@ function bindEvents() {
   el.btnDrawerFavourite.addEventListener("click", toggleDrawerAlbumFavourite);
   el.btnSongInfoClose.addEventListener("click", hideSongInfo);
   el.btnSystemInfoClose?.addEventListener("click", hideSystemInfoModal);
+  el.btnSettingsSectionClose?.addEventListener("click", closeSettingsSection);
+  bindModalBackdropDismiss(el.settingsSectionModal, closeSettingsSection);
+  el.settingsSectionBody?.addEventListener("click", handleSettingsDropdownClick);
+  el.settingsSectionBody?.addEventListener("submit", handleSettingsSubmit);
+  el.settingsSectionBody?.addEventListener("input", handleSettingsInput);
+  el.settingsSectionBody?.addEventListener("change", handleSettingsInput);
+  el.settingsSectionBody?.addEventListener("dblclick", handleSettingsDblClick);
 
   el.songsTableBody.addEventListener("click", handleSongDrawerTableClick);
   el.songDrawerContextMenu?.addEventListener("click", handleSongDrawerTableClick);
@@ -8134,12 +8779,14 @@ function bindEvents() {
       renderSearchPanel();
       return;
     }
-    await loadAlbums({ resetIndex: true, filter: "", mode: BROWSE_MODE.ALBUM });
-    renderSearchPanel();
+    await runSearch();
   });
   el.searchInput.addEventListener("input", () => {
     state.searchQuery = el.searchInput.value;
-    scheduleSearch();
+    searchRevision++;
+    if (state.radioInternetSearch) state.searchResults = [];
+    if (state.searchQuery.trim()) scheduleSearch();
+    else void runSearch();
     renderSearchPanel();
   });
   el.btnRadioSearchMore?.addEventListener("click", () => {
@@ -8319,6 +8966,7 @@ function bindEvents() {
       closeTouchKeyboard();
       hideSongInfo();
       hideSystemInfoModal();
+      closeSettingsSection();
     }
   });
 }
@@ -8346,6 +8994,7 @@ function handleOutsideInteraction(event) {
   const insideDrawer = isInsideSongDrawerSurface(target);
   const insideSongInfo = Boolean(target.closest?.("#song-info-modal"));
   const insideSystemInfo = Boolean(target.closest?.("#system-info-modal"));
+  const insideSettingsModal = Boolean(target.closest?.("#settings-section-modal"));
   const insideSearch = Boolean(target.closest?.("#search-panel, #btn-search"));
   const insidePlaylistModal = Boolean(target.closest?.("#playlist-modal"));
   const insideSmartPlaylist = Boolean(target.closest?.("#smart-playlist-modal"));
@@ -8354,10 +9003,10 @@ function handleOutsideInteraction(event) {
   const insideExportModal = Boolean(target.closest?.("#export-modal"));
   const insideTouchKeyboard = insideTouchKeyboardPanel || Boolean(target.closest?.(".keyboard-open-btn"));
 
-  if (!insideDropdown && !onActiveDropdownAnchor && !insideVolume && !insideInfoMenu && !insideSongMenu && !insideRadioSearchMenu && !insidePlaylistModal && !insideSmartPlaylist && !insideFolderBrowser && !insideConfirmModal && !insideExportModal && !insideTouchKeyboard) {
+  if (!insideDropdown && !onActiveDropdownAnchor && !insideVolume && !insideInfoMenu && !insideSongMenu && !insideRadioSearchMenu && !insidePlaylistModal && !insideSmartPlaylist && !insideFolderBrowser && !insideConfirmModal && !insideExportModal && !insideSettingsModal && !insideTouchKeyboard) {
     closeTransientMenus();
   }
-  if (state.drawerOpen && !insideDrawer && !insideSongInfo && !insideSearch && !insideDropdown && !insideExportModal && !clickedActiveCover) {
+  if (state.drawerOpen && !insideDrawer && !insideSongInfo && !insideSearch && !insideDropdown && !insideExportModal && !insideSettingsModal && !clickedActiveCover) {
     if (isCoverCanvasTarget(target)) {
       state.suppressCoverTapUntil = Date.now() + 350;
     }
@@ -8366,13 +9015,13 @@ function handleOutsideInteraction(event) {
   if (!insideSongInfo && !insideSystemInfo && !insideSongMenu && !insideInfoMenu) {
     hideSongInfo();
   }
-  if (!insideSystemInfo && !insideDropdown) {
+  if (!insideSystemInfo && !insideDropdown && !insideSettingsModal) {
     hideSystemInfoModal();
   }
   if (state.searchOpen && !insideSearch && !insideRadioSearchMenu && !insideSongInfo) {
     setSearchOpen(false);
   }
-  const insideModal = insidePlaylistModal || insideSmartPlaylist || insideFolderBrowser || insideConfirmModal || insideExportModal;
+  const insideModal = insidePlaylistModal || insideSmartPlaylist || insideFolderBrowser || insideConfirmModal || insideExportModal || insideSettingsModal;
   if (state.touchKeyboard.open && !insideTouchKeyboard && !isKeyboardEditable(target) && !insideModal) {
     closeTouchKeyboard();
   }
@@ -8518,7 +9167,7 @@ async function handleBrowseMenuAction(event) {
   }
   if (action === "radio-search") {
     closeDropdowns();
-    state.mode = BROWSE_MODE.RADIO;
+    if (state.searchOpen) setSearchOpen(false);
     state.radioInternetSearch = true;
     state.searchResults = [];
     state.searchQuery = "";
@@ -8717,6 +9366,119 @@ async function handleSettingsDropdownClick(event) {
   event.stopPropagation();
   suppressCoverInteraction(520);
   const action = actionButton.dataset.action;
+  if (action === "open-settings-section") {
+    openSettingsSection(actionButton.dataset.section || "");
+    return;
+  }
+  if (action === "eq-quick-toggle") {
+    await setEqualizerEnabled(!state.equalizer.enabled);
+    renderBrowseMenus();
+    return;
+  }
+  if (action === "eq-toggle") {
+    await setEqualizerEnabled(!state.equalizer.enabled);
+    renderSettingsSectionModal();
+    renderSettingsDropdown();
+    return;
+  }
+  if (action === "eq-reset") {
+    await resetEqualizerFlat();
+    return;
+  }
+  if (action === "eq-save-preset") {
+    await saveCustomEqualizerPreset();
+    return;
+  }
+  if (action === "eq-delete-preset") {
+    await deleteCustomEqualizerPreset();
+    return;
+  }
+  if (action === "nav-password-toggle") {
+    state.navidrome.showPassword = !state.navidrome.showPassword;
+    renderSettingsSectionModal();
+    return;
+  }
+  if (action === "nav-connect") {
+    await connectNavidromeServer();
+    return;
+  }
+  if (action === "nav-sync") {
+    await syncNavidromeNow();
+    return;
+  }
+  if (action === "nav-disconnect") {
+    await disconnectNavidromeServer();
+    return;
+  }
+  if (action === "cloud-oauth-start") {
+    await startCloudOAuth();
+    return;
+  }
+  if (action === "cloud-oauth-cancel") {
+    await cancelCloudOAuth();
+    return;
+  }
+  if (action === "cloud-nas-pass-toggle") {
+    state.cloudSources.nasShowPassword = !state.cloudSources.nasShowPassword;
+    renderSettingsSectionModal();
+    return;
+  }
+  if (action === "cloud-nas-connect") {
+    await connectCloudNas();
+    return;
+  }
+  if (action === "cloud-refresh") {
+    await refreshCloudSources();
+    renderSettingsSectionModal();
+    return;
+  }
+  if (action === "cloud-browse-open") {
+    const id = state.cloudSources.selectedId || state.cloudSources.sources?.[0]?.id || "";
+    if (id) await openCloudFolderBrowser(id, "");
+    return;
+  }
+  if (action === "cloud-browse-root") {
+    if (state.cloudSources.browsingSourceId) await openCloudFolderBrowser(state.cloudSources.browsingSourceId, "");
+    return;
+  }
+  if (action === "cloud-browse-up") {
+    if (state.cloudSources.browsingSourceId && state.cloudSources.browsePath) {
+      const parts = state.cloudSources.browsePath.split("/").filter(Boolean);
+      parts.pop();
+      await openCloudFolderBrowser(state.cloudSources.browsingSourceId, parts.join("/"));
+    }
+    return;
+  }
+  if (action === "cloud-browse-reload") {
+    if (state.cloudSources.browsingSourceId) {
+      await openCloudFolderBrowser(state.cloudSources.browsingSourceId, state.cloudSources.browsePath || "");
+    }
+    return;
+  }
+  if (action === "cloud-browse-enter") {
+    const dir = actionButton.dataset.dir || "";
+    if (state.cloudSources.browsingSourceId && dir) {
+      const next = state.cloudSources.browsePath ? `${state.cloudSources.browsePath}/${dir}` : dir;
+      await openCloudFolderBrowser(state.cloudSources.browsingSourceId, next);
+    }
+    return;
+  }
+  if (action === "cloud-activate") {
+    await activateCloudFolder();
+    return;
+  }
+  if (action === "cloud-remove") {
+    await removeCloudSource();
+    return;
+  }
+  if (action === "pc-mixer-toggle") {
+    await applyPcMixerControl(actionButton.dataset.control || "", { state: actionButton.dataset.state || "" });
+    return;
+  }
+  if (action === "test-pc-audio") {
+    await testPcAudioOutput();
+    return;
+  }
   if (action === "close-dropdown") {
     closeDropdowns();
     return;
@@ -8767,6 +9529,7 @@ async function handleSettingsDropdownClick(event) {
   }
   if (action === "export-music-lists") {
     closeDropdowns();
+    closeSettingsSection();
     openMusicListExport();
     return;
   }
@@ -8851,7 +9614,7 @@ async function handleSettingsDropdownClick(event) {
       : "Starting app update. Do not power off the system.";
     syncSystemUpdateOverlay();
     scheduleSystemUpdatePolling();
-    if (state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+    if ((state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "system") && !shouldDeferSettingsRerender()) {
       renderBrowseMenus();
     }
     const data = await apiPost("/api/system/update/apply", {}).catch((error) => ({
@@ -8866,7 +9629,7 @@ async function handleSettingsDropdownClick(event) {
       applying: Boolean(data.applying),
       message: data.message || (data.ok ? "Update installed. Restarting…" : "Update failed.")
     });
-    if (state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+    if ((state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "system") && !shouldDeferSettingsRerender()) {
       renderBrowseMenus();
     }
     return;
@@ -8901,10 +9664,99 @@ async function handleSettingsDropdownClick(event) {
   }
 }
 
+function handleSettingsDblClick(event) {
+  const slider = event.target?.closest?.(".eq-slider");
+  if (!slider) return;
+  if (slider.dataset.eqPreamp === "1") {
+    slider.value = "0";
+    setEqualizerPreamp(0, true);
+    renderSettingsSectionModal();
+    return;
+  }
+  if (slider.dataset.eqBand !== undefined) {
+    const idx = Number(slider.dataset.eqBand);
+    if (Number.isInteger(idx) && idx >= 0 && idx < 10) {
+      slider.value = "0";
+      setEqualizerBand(idx, 0, true);
+      renderSettingsSectionModal();
+    }
+  }
+}
+
 function handleSettingsInput(event) {
   const target = event.target;
+  if (!target) return;
+  if (target.matches?.("[data-eq-preamp]")) {
+    const val = Number(target.value);
+    target.style.setProperty("--eq-progress", `${((val + 12) / 18) * 100}%`);
+    const lbl = el.settingsSectionBody?.querySelector("[data-eq-preamp-label]");
+    if (lbl) lbl.textContent = `${val > 0 ? "+" : ""}${val.toFixed(1).replace(/\.0$/, "")} dB`;
+    setEqualizerPreamp(val, event.type === "change");
+    if (event.type === "change") {
+      const sel = el.settingsSectionBody?.querySelector("#eq-preset-select");
+      if (sel) sel.value = state.equalizer.presetId || "";
+    }
+    return;
+  }
+  if (target.matches?.("[data-eq-band]")) {
+    const idx = Number(target.dataset.eqBand);
+    const val = Number(target.value);
+    target.style.setProperty("--eq-progress", `${((val + 12) / 24) * 100}%`);
+    const lbl = el.settingsSectionBody?.querySelector(`[data-eq-band-label="${idx}"]`);
+    if (lbl) lbl.textContent = `${val > 0 ? "+" : ""}${val.toFixed(1).replace(/\.0$/, "")} dB`;
+    setEqualizerBand(idx, val, event.type === "change");
+    if (event.type === "change") {
+      const sel = el.settingsSectionBody?.querySelector("#eq-preset-select");
+      if (sel) sel.value = state.equalizer.presetId || "";
+    }
+    return;
+  }
+  if (target.id === "eq-preset-select" && event.type === "change") {
+    if (target.value) applyEqualizerPreset(target.value);
+    return;
+  }
+  if (target.id === "eq-save-name-input") {
+    state.equalizer.savingName = target.value;
+    return;
+  }
+  if (target.id === "nav-url-input") { state.navidrome.url = target.value; return; }
+  if (target.id === "nav-user-input") { state.navidrome.username = target.value; return; }
+  if (target.id === "nav-pass-input") { state.navidrome.password = target.value; return; }
+  if (target.id === "nav-source-mode" && event.type === "change") {
+    setNavidromeSourceMode(target.value);
+    return;
+  }
+  if (target.id === "cloud-provider-select" && event.type === "change") {
+    state.cloudSources.provider = target.value;
+    state.cloudSources.message = "";
+    renderSettingsSectionModal();
+    return;
+  }
+  if (target.id === "cloud-connected-select" && event.type === "change") {
+    state.cloudSources.selectedId = target.value;
+    if (state.cloudSources.browsingSourceId && state.cloudSources.browsingSourceId !== target.value) {
+      state.cloudSources.browsingSourceId = "";
+    }
+    renderSettingsSectionModal();
+    return;
+  }
+  if (target.id === "cloud-nas-name") { state.cloudSources.nasName = target.value; return; }
+  if (target.id === "cloud-nas-host") { state.cloudSources.nasHost = target.value; return; }
+  if (target.id === "cloud-nas-user") { state.cloudSources.nasUser = target.value; return; }
+  if (target.id === "cloud-nas-pass") { state.cloudSources.nasPassword = target.value; return; }
+  if (target.id === "cloud-nas-domain") { state.cloudSources.nasDomain = target.value; return; }
+  if (target.id === "audio-mixer-control" && event.type === "change") {
+    state.settings.mixerControl = target.value;
+    state.settingsStatus = "Tap Save Output to save audio settings.";
+    renderSettingsSectionModal();
+    return;
+  }
+  if (target.matches?.("[data-pc-mixer-control]") && event.type === "change") {
+    applyPcMixerControl(target.dataset.pcMixerControl || "", { percent: Number(target.value) });
+    return;
+  }
   if (
-    !target?.matches?.(
+    !target.matches?.(
       "#setting-visible, #setting-music-path, #wifi-ssid-input, #wifi-password-input, #wifi-country-input"
     )
   ) {
@@ -8950,9 +9802,11 @@ async function refreshSettingsData(options = {}) {
   state.settings.dacHat = settingsData.settings?.dac_hat || state.settings.dacHat || "";
   state.settings.alsaDevice = settingsData.settings?.alsa_device || state.settings.alsaDevice || "default";
   state.settings.mixer = settingsData.settings?.mixer || state.settings.mixer || "software";
-  state.settings.audioOutput = state.deviceAudioOutput;
-  if (state.settings.audioOutput === "auto") state.settings.audioOutput = "hdmi";
-  window.localStorage.setItem(OUTPUT_ROUTE_STORAGE_KEY, state.settings.audioOutput);
+  if (state.settings.audioOutput !== BROWSER_OUTPUT_ROUTE) {
+    state.settings.audioOutput = state.deviceAudioOutput;
+    if (state.settings.audioOutput === "auto") state.settings.audioOutput = "hdmi";
+    window.localStorage.setItem(OUTPUT_ROUTE_STORAGE_KEY, state.settings.audioOutput);
+  }
   syncAudioSettingsApplied();
   state.settings.visible = String(
     settingsData.settings?.visibleCoverCount ||
@@ -8972,7 +9826,7 @@ async function refreshSettingsData(options = {}) {
     : `Library: ${settingsData.counts?.albums ?? state.total ?? 0} albums, ${settingsData.counts?.tracks ?? 0} tracks`;
   state.settingsLoaded = true;
   if (scan.running) startLibraryScanPolling({ force: false });
-  if (shouldRender && state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+  if (shouldRender && (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal) && !shouldDeferSettingsRerender()) {
     renderBrowseMenus();
   }
 }
@@ -8983,7 +9837,7 @@ async function refreshWifiNetworksCache(retry = 0, options = {}) {
   if (!data) return;
   if (data.networks?.length) {
     state.wifi.networks = data.networks;
-    if (allowRender && state.activeDropdown === "settings-dropdown" && !shouldDeferSettingsRerender()) {
+    if (allowRender && (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "network") && !shouldDeferSettingsRerender()) {
       renderBrowseMenus();
     }
   }
@@ -8993,11 +9847,14 @@ async function refreshWifiNetworksCache(retry = 0, options = {}) {
 }
 
 async function refreshAudioDevices() {
-  const data = await apiGet("/api/audio/devices").catch(() => ({ devices: [], hats: [] }));
+  const data = await apiGet("/api/audio/devices").catch(() => ({ devices: [], hats: [], routes: [] }));
   state.audioDevices = data.devices || [];
+  state.audioRoutes = data.routes || [];
+  state.audioPlatform = data.platform || "pi";
   state.dacHats = data.hats || [];
   if (data.current?.device) state.settings.alsaDevice = data.current.device;
   if (data.current?.mixer) state.settings.mixer = data.current.mixer;
+  if (data.current?.mixer_control !== undefined) state.settings.mixerControl = data.current.mixer_control || "";
   if (data.current?.dac_hat) state.settings.dacHat = data.current.dac_hat;
 }
 
@@ -9025,12 +9882,12 @@ async function refreshWifiStatus() {
 
 async function pollWifiConnection(retry = 0) {
   await refreshWifiStatus();
-  if (state.activeDropdown === "settings-dropdown") renderBrowseMenus();
+  if (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "network") renderBrowseMenus();
   const status = state.wifi.status?.connection?.status;
   if (status === "connected" && state.wifi.status?.station?.active) {
     state.wifi.configureOpen = false;
     state.wifi.password = "";
-    if (state.activeDropdown === "settings-dropdown") renderBrowseMenus();
+    if (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal === "network") renderBrowseMenus();
     return;
   }
   if ((status === "queued" || status === "connecting") && retry < 45) {
@@ -9041,7 +9898,6 @@ async function pollWifiConnection(retry = 0) {
 async function scanWifiNetworks() {
   state.wifi.loading = true;
   state.wifi.message = "Scanning WiFi networks...";
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
   try {
     const data = await apiGet("/api/network/wifi/scan");
@@ -9051,7 +9907,6 @@ async function scanWifiNetworks() {
     state.wifi.message = error.message || "WiFi scan failed.";
   } finally {
     state.wifi.loading = false;
-    state.activeDropdown = "settings-dropdown";
     renderBrowseMenus();
   }
 }
@@ -9071,7 +9926,6 @@ async function connectWifiNetwork() {
     return;
   }
   state.wifi.message = `Saving credentials for ${ssid}...`;
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
   try {
     const data = await apiPost("/api/network/wifi/connect", { ssid, password, country });
@@ -9083,15 +9937,14 @@ async function connectWifiNetwork() {
     state.wifi.message = error.message || "WiFi connect failed.";
   }
   pollWifiConnection();
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
 }
 
 async function saveSettings(form, options = {}) {
   const formData = new FormData(form);
   const appliedAudio = state.audioSettingsApplied || snapshotAudioSettings();
-  state.settings.musicDirectory = String(formData.get("music_directory") || "/mnt/music");
-  state.settings.visible = String(formData.get("visible") || "0");
+  state.settings.musicDirectory = String(formData.get("music_directory") || state.settings.musicDirectory || "/mnt/music");
+  state.settings.visible = String(formData.get("visible") || state.settings.visible || "0");
   const piRoute =
     appliedAudio.audioOutput === BROWSER_OUTPUT_ROUTE ? appliedAudio.deviceAudioOutput : appliedAudio.audioOutput;
   await apiPost("/api/settings", {
@@ -9116,7 +9969,6 @@ async function applyAudioOutputSettings() {
     return;
   }
   state.settingsStatus = "Saving audio output...";
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
   const piRoute =
     state.settings.audioOutput === BROWSER_OUTPUT_ROUTE ? state.deviceAudioOutput : state.settings.audioOutput;
@@ -9140,7 +9992,8 @@ async function applyAudioOutputSettings() {
         output: piRoute === "auto" ? "hdmi" : piRoute,
         dac_hat: state.settings.dacHat,
         alsa: state.settings.alsaDevice,
-        mixer: state.settings.mixer
+        mixer: state.settings.mixer,
+        mixer_control: state.settings.mixerControl || ""
       });
       if (audioResult?.reboot_required) {
         syncAudioSettingsApplied();
@@ -9154,24 +10007,27 @@ async function applyAudioOutputSettings() {
       state.repeatMode = normalizeRepeatMode(window.localStorage.getItem("pitunes-browser-repeat-mode"));
       state.shuffle = window.localStorage.getItem("pitunes-browser-shuffle") === "true";
       state.browserPlaybackOrder = buildPlaybackOrder(state.browserQueue.length, state.browserQueueIndex, state.shuffle);
+      if (state.equalizer.enabled) {
+        ensureBrowserEqGraph();
+        applyBrowserEqState();
+      }
     }
     syncAudioSettingsApplied();
     state.settingsStatus = "Audio output saved.";
   } catch (error) {
     state.settingsStatus = error.message || "Audio output apply failed.";
   }
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
 }
 
 function scheduleSettingsAutosave() {
   window.clearTimeout(settingsAutosaveTimerId);
   settingsAutosaveTimerId = window.setTimeout(async () => {
-    const form = el.settingsDropdown.querySelector("#pitunes-settings-form");
+    const form = getSettingsUiContainer()?.querySelector("#pitunes-settings-form");
     if (!form) return;
     try {
       await saveSettings(form, { message: "Settings saved.", render: false });
-      if (state.activeDropdown === "settings-dropdown") renderBrowseMenus();
+      if (state.activeDropdown === "settings-dropdown" || state.activeSettingsModal) renderBrowseMenus();
     } catch (error) {
       state.settingsStatus = error.message || "Settings save failed.";
       renderBrowseMenus();
@@ -9203,7 +10059,6 @@ async function toggleService(service) {
   if (!service) return;
   const current = normalizeServiceState(state.services[service]);
   state.settingsStatus = `${current.active ? "Stopping" : "Starting"} ${service}...`;
-  state.activeDropdown = "settings-dropdown";
   setOptimisticServiceState(service, !current.active);
   renderBrowseMenus();
   const data = await apiPost("/api/services/control", {
@@ -9212,12 +10067,11 @@ async function toggleService(service) {
   }).catch((error) => ({ message: error.message || "Service command failed." }));
   await refreshServices();
   state.settingsStatus = data.message || `${service} command sent.`;
-  state.activeDropdown = "settings-dropdown";
   renderBrowseMenus();
 }
 
 async function rescanLibrary() {
-  const form = el.settingsDropdown.querySelector("#pitunes-settings-form");
+  const form = getSettingsUiContainer()?.querySelector("#pitunes-settings-form");
   if (form) {
     await saveSettings(form, { message: "Settings saved.", render: false, skipAudioOutput: true });
   }
@@ -9239,6 +10093,681 @@ async function rescanLibrary() {
   }
   renderBrowseMenus();
   startLibraryScanPolling({ force: true });
+}
+
+/* ==================== Real-Time 10-Band Equalizer ==================== */
+
+const browserEq = {
+  ctx: null,
+  source: null,
+  preamp: null,
+  filters: []
+};
+let eqSyncTimerId = 0;
+
+function clampEqBand(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(clamp(n, -12, 12) * 2) / 2;
+}
+
+function clampEqPreamp(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(clamp(n, -12, 6) * 2) / 2;
+}
+
+function matchEqualizerPresetId(bands, preamp, custom = state.equalizer.custom || []) {
+  for (const preset of [...EQ_BUILT_IN_PRESETS, ...custom]) {
+    if (
+      Math.abs(Number(preset.preamp || 0) - Number(preamp || 0)) < 0.01 &&
+      Array.isArray(preset.bands) &&
+      preset.bands.length === 10 &&
+      preset.bands.every((v, i) => Math.abs(Number(v) - Number(bands[i] || 0)) < 0.01)
+    ) {
+      return preset.id;
+    }
+  }
+  return "";
+}
+
+function loadLocalEqualizerState() {
+  try {
+    const raw = window.localStorage.getItem(EQ_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return;
+    state.equalizer.enabled = Boolean(saved.enabled);
+    state.equalizer.preamp = clampEqPreamp(saved.preamp);
+    if (Array.isArray(saved.bands) && saved.bands.length === 10) {
+      state.equalizer.bands = saved.bands.map(clampEqBand);
+    }
+    if (Array.isArray(saved.custom)) {
+      state.equalizer.custom = saved.custom
+        .filter((p) => p && typeof p.id === "string" && typeof p.name === "string" && Array.isArray(p.bands) && p.bands.length === 10)
+        .slice(0, 50)
+        .map((p) => ({
+          id: p.id,
+          name: p.name.slice(0, 40),
+          bands: p.bands.map(clampEqBand),
+          preamp: clampEqPreamp(p.preamp),
+          builtIn: false
+        }));
+    }
+    state.equalizer.presetId = matchEqualizerPresetId(state.equalizer.bands, state.equalizer.preamp, state.equalizer.custom);
+  } catch (_error) {
+    // Ignore corrupt local EQ preferences.
+  }
+}
+
+function saveLocalEqualizerState() {
+  try {
+    window.localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify({
+      enabled: Boolean(state.equalizer.enabled),
+      preamp: state.equalizer.preamp,
+      bands: state.equalizer.bands,
+      presetId: state.equalizer.presetId,
+      custom: state.equalizer.custom
+    }));
+  } catch (_error) {
+    // Ignore storage failures in private mode.
+  }
+}
+
+function ensureBrowserEqGraph() {
+  if (browserEq.ctx || !el.audioPlayer) return Boolean(browserEq.ctx);
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return false;
+  try {
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaElementSource(el.audioPlayer);
+    const preamp = ctx.createGain();
+    preamp.gain.value = 1.0;
+    const filters = EQ_BAND_FREQS.map((freq) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = 1.414;
+      filter.gain.value = 0;
+      return filter;
+    });
+    source.connect(preamp);
+    let node = preamp;
+    for (const filter of filters) {
+      node.connect(filter);
+      node = filter;
+    }
+    node.connect(ctx.destination);
+    browserEq.ctx = ctx;
+    browserEq.source = source;
+    browserEq.preamp = preamp;
+    browserEq.filters = filters;
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
+
+function applyBrowserEqState() {
+  if (!isBrowserPlayback() && !browserEq.ctx) return;
+  if (state.equalizer.enabled && isBrowserPlayback()) {
+    ensureBrowserEqGraph();
+  }
+  if (!browserEq.ctx || !browserEq.preamp) return;
+  const now = browserEq.ctx.currentTime;
+  const enabled = Boolean(state.equalizer.enabled);
+  const preampDb = enabled ? clampEqPreamp(state.equalizer.preamp) : 0;
+  const bands = state.equalizer.bands || [];
+  let peak = preampDb;
+  if (enabled) {
+    for (let i = 0; i < 10; i += 1) {
+      peak = Math.max(peak, Number(bands[i] || 0) + preampDb);
+    }
+  }
+  const headroom = enabled && peak > 6 ? 6 - peak : 0;
+  const targetGain = enabled ? Math.pow(10, (preampDb + headroom) / 20) : 1.0;
+  browserEq.preamp.gain.setTargetAtTime(targetGain, now, 0.015);
+  browserEq.filters.forEach((filter, idx) => {
+    const gainDb = enabled ? clampEqBand(bands[idx] || 0) : 0;
+    filter.gain.setTargetAtTime(gainDb, now, 0.015);
+  });
+  if (enabled && browserEq.ctx.state === "suspended" && !el.audioPlayer.paused) {
+    browserEq.ctx.resume().catch(() => {});
+  }
+}
+
+async function refreshEqualizerState() {
+  const data = await apiGet("/api/audio/equalizer").catch(() => null);
+  if (!data) return;
+  state.equalizer.loaded = true;
+  state.equalizer.supported = Boolean(data.supported);
+  if (data.supported) {
+    state.equalizer.enabled = Boolean(data.enabled);
+    state.equalizer.preamp = clampEqPreamp(data.preamp);
+    if (Array.isArray(data.bands) && data.bands.length === 10) {
+      state.equalizer.bands = data.bands.map(clampEqBand);
+    }
+    state.equalizer.custom = Array.isArray(data.custom) ? data.custom : [];
+    state.equalizer.presetId = data.presetId || matchEqualizerPresetId(state.equalizer.bands, state.equalizer.preamp, state.equalizer.custom);
+    saveLocalEqualizerState();
+  }
+  applyBrowserEqState();
+}
+
+function scheduleEqualizerBackendSync(payload, immediate = false) {
+  window.clearTimeout(eqSyncTimerId);
+  const run = async () => {
+    if (!state.equalizer.supported) return;
+    const data = await apiPost("/api/audio/equalizer", payload).catch((err) => {
+      state.equalizer.message = err.message || "Equalizer update failed.";
+      return null;
+    });
+    if (data && data.supported) {
+      if (data.message) state.equalizer.message = data.message;
+      if (Array.isArray(data.custom)) state.equalizer.custom = data.custom;
+    }
+  };
+  if (immediate) {
+    void run();
+  } else {
+    eqSyncTimerId = window.setTimeout(run, 85);
+  }
+}
+
+async function setEqualizerEnabled(enabled) {
+  state.equalizer.enabled = Boolean(enabled);
+  state.equalizer.message = "";
+  saveLocalEqualizerState();
+  applyBrowserEqState();
+  if (state.equalizer.supported) {
+    const data = await apiPost("/api/audio/equalizer", { enabled: state.equalizer.enabled, persist: true }).catch(() => null);
+    if (data?.message) state.equalizer.message = data.message;
+  }
+}
+
+function setEqualizerBand(idx, gain, commit = false) {
+  state.equalizer.bands[idx] = clampEqBand(gain);
+  state.equalizer.presetId = matchEqualizerPresetId(state.equalizer.bands, state.equalizer.preamp);
+  state.equalizer.message = "";
+  if (commit) saveLocalEqualizerState();
+  applyBrowserEqState();
+  scheduleEqualizerBackendSync({ bandIndex: idx, gain: state.equalizer.bands[idx], persist: commit }, commit);
+}
+
+function setEqualizerPreamp(preamp, commit = false) {
+  state.equalizer.preamp = clampEqPreamp(preamp);
+  state.equalizer.presetId = matchEqualizerPresetId(state.equalizer.bands, state.equalizer.preamp);
+  state.equalizer.message = "";
+  if (commit) saveLocalEqualizerState();
+  applyBrowserEqState();
+  scheduleEqualizerBackendSync({ preamp: state.equalizer.preamp, persist: commit }, commit);
+}
+
+async function applyEqualizerPreset(presetId) {
+  const preset = [...EQ_BUILT_IN_PRESETS, ...(state.equalizer.custom || [])].find((p) => p.id === presetId);
+  if (!preset) return;
+  state.equalizer.bands = preset.bands.map(clampEqBand);
+  state.equalizer.preamp = clampEqPreamp(preset.preamp);
+  state.equalizer.presetId = preset.id;
+  state.equalizer.message = `Applied preset "${preset.name}".`;
+  saveLocalEqualizerState();
+  applyBrowserEqState();
+  if (state.equalizer.supported) {
+    await apiPost("/api/audio/equalizer", { action: "apply_preset", presetId: preset.id, persist: true }).catch(() => {});
+  }
+  renderSettingsSectionModal();
+}
+
+async function resetEqualizerFlat() {
+  state.equalizer.bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  state.equalizer.preamp = 0;
+  state.equalizer.presetId = "flat";
+  state.equalizer.message = "Equalizer reset to Flat.";
+  saveLocalEqualizerState();
+  applyBrowserEqState();
+  if (state.equalizer.supported) {
+    await apiPost("/api/audio/equalizer", { action: "reset", persist: true }).catch(() => {});
+  }
+  renderSettingsSectionModal();
+}
+
+async function saveCustomEqualizerPreset() {
+  const input = el.settingsSectionBody?.querySelector("#eq-save-name-input");
+  const rawName = String(input?.value ?? state.equalizer.savingName ?? "").trim().slice(0, 40);
+  if (!rawName) {
+    state.equalizer.message = "Enter a preset name.";
+    renderSettingsSectionModal();
+    return;
+  }
+  if (state.equalizer.supported) {
+    try {
+      const data = await apiPost("/api/audio/equalizer", { action: "save_preset", name: rawName, persist: true });
+      if (Array.isArray(data.custom)) state.equalizer.custom = data.custom;
+      if (data.presetId) state.equalizer.presetId = data.presetId;
+      state.equalizer.savingName = "";
+      state.equalizer.message = data.message || `Saved preset "${rawName}".`;
+      saveLocalEqualizerState();
+      renderSettingsSectionModal();
+      return;
+    } catch (error) {
+      state.equalizer.message = error.message || "Could not save preset.";
+      renderSettingsSectionModal();
+      return;
+    }
+  }
+  const existing = state.equalizer.custom.find((p) => p.name.toLowerCase() === rawName.toLowerCase());
+  if (existing) {
+    existing.name = rawName;
+    existing.bands = [...state.equalizer.bands];
+    existing.preamp = state.equalizer.preamp;
+    state.equalizer.presetId = existing.id;
+  } else {
+    const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "preset";
+    let id = `custom-${slug}`;
+    let n = 2;
+    while (state.equalizer.custom.some((p) => p.id === id)) {
+      id = `custom-${slug}-${n}`;
+      n += 1;
+    }
+    state.equalizer.custom.push({
+      id,
+      name: rawName,
+      bands: [...state.equalizer.bands],
+      preamp: state.equalizer.preamp,
+      builtIn: false
+    });
+    state.equalizer.presetId = id;
+  }
+  state.equalizer.savingName = "";
+  state.equalizer.message = `Saved preset "${rawName}".`;
+  saveLocalEqualizerState();
+  renderSettingsSectionModal();
+}
+
+async function deleteCustomEqualizerPreset() {
+  const id = state.equalizer.presetId;
+  const target = (state.equalizer.custom || []).find((p) => p.id === id);
+  if (!target) return;
+  if (state.equalizer.supported) {
+    await apiPost("/api/audio/equalizer", { action: "delete_preset", id, persist: true }).catch(() => {});
+  }
+  state.equalizer.custom = state.equalizer.custom.filter((p) => p.id !== id);
+  state.equalizer.presetId = matchEqualizerPresetId(state.equalizer.bands, state.equalizer.preamp);
+  state.equalizer.message = `Deleted preset "${target.name}".`;
+  saveLocalEqualizerState();
+  renderSettingsSectionModal();
+}
+
+/* ==================== Navidrome Integration ==================== */
+
+let navSyncPollTimerId = 0;
+
+async function refreshLibraryAfterSourceChange() {
+  state.artists = [];
+  state.genres = [];
+  state.years = [];
+  state.composers = [];
+  state.playlists = [];
+  await Promise.all([
+    loadPlaylists().catch(() => {}),
+    loadFavourites().catch(() => {}),
+    loadRadioStations().catch(() => {})
+  ]);
+  await loadAlbumBrowse(state.albumBrowseScope || "all").catch(() => {});
+  renderBrowseMenus();
+}
+
+async function refreshNavidromeStatus() {
+  const data = await apiGet("/api/navidrome/status").catch(() => null);
+  if (!data) return;
+  const wasSyncing = state.navidrome.syncing;
+  state.navidrome.loaded = true;
+  state.navidrome.configured = Boolean(data.configured);
+  state.navidrome.connected = Boolean(data.connected);
+  state.navidrome.syncing = Boolean(data.syncing);
+  if (!state.navidrome.url || !state.activeSettingsModal) state.navidrome.url = data.url || "";
+  if (!state.navidrome.username || !state.activeSettingsModal) state.navidrome.username = data.username || "";
+  state.navidrome.hasPassword = Boolean(data.hasPassword);
+  state.navidrome.sourceMode = data.sourceMode || "all";
+  state.navidrome.albumCount = Number(data.albumCount || 0);
+  state.navidrome.trackCount = Number(data.trackCount || 0);
+  state.navidrome.lastSync = Number(data.lastSync || 0);
+  state.navidrome.serverVersion = data.serverVersion || "";
+  state.navidrome.error = data.error || "";
+  if (wasSyncing && !state.navidrome.syncing && !state.navidrome.error) {
+    state.navidrome.message = `Synced ${state.navidrome.albumCount} albums and ${state.navidrome.trackCount} tracks.`;
+    await refreshLibraryAfterSourceChange();
+  }
+  if (state.navidrome.syncing) scheduleNavidromeSyncPoll();
+}
+
+function scheduleNavidromeSyncPoll() {
+  window.clearTimeout(navSyncPollTimerId);
+  navSyncPollTimerId = window.setTimeout(async () => {
+    await refreshNavidromeStatus();
+    if (state.activeSettingsModal === "navidrome" && !shouldDeferSettingsRerender()) {
+      renderSettingsSectionModal();
+    }
+  }, 1600);
+}
+
+async function connectNavidromeServer() {
+  const url = String(el.settingsSectionBody?.querySelector("#nav-url-input")?.value ?? state.navidrome.url ?? "").trim();
+  const username = String(el.settingsSectionBody?.querySelector("#nav-user-input")?.value ?? state.navidrome.username ?? "").trim();
+  const password = String(el.settingsSectionBody?.querySelector("#nav-pass-input")?.value ?? state.navidrome.password ?? "");
+  const sourceMode = String(el.settingsSectionBody?.querySelector("#nav-source-mode")?.value ?? state.navidrome.sourceMode ?? "all");
+  state.navidrome.url = url;
+  state.navidrome.username = username;
+  state.navidrome.password = password;
+  state.navidrome.sourceMode = sourceMode;
+  state.navidrome.message = "Connecting to Navidrome...";
+  state.navidrome.error = "";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/navidrome/connect", { url, username, password, sourceMode });
+    state.navidrome.password = "";
+    state.navidrome.message = data.message || "Connected to Navidrome. Syncing...";
+    await refreshNavidromeStatus();
+    scheduleNavidromeSyncPoll();
+  } catch (error) {
+    state.navidrome.message = "";
+    state.navidrome.error = error.message || "Could not connect to Navidrome.";
+  }
+  renderSettingsSectionModal();
+}
+
+async function syncNavidromeNow() {
+  state.navidrome.message = "Syncing Navidrome library...";
+  state.navidrome.error = "";
+  renderSettingsSectionModal();
+  try {
+    await apiPost("/api/navidrome/sync", {});
+    await refreshNavidromeStatus();
+    scheduleNavidromeSyncPoll();
+  } catch (error) {
+    state.navidrome.message = "";
+    state.navidrome.error = error.message || "Navidrome sync failed.";
+  }
+  renderSettingsSectionModal();
+}
+
+async function disconnectNavidromeServer() {
+  const confirmed = await openConfirmDialog({
+    title: "Disconnect Navidrome",
+    message: "Disconnect from Navidrome and remove synced Navidrome items from this library?",
+    confirmLabel: "Disconnect",
+    danger: true
+  });
+  if (!confirmed) return;
+  try {
+    const data = await apiPost("/api/navidrome/disconnect", {});
+    state.navidrome.password = "";
+    state.navidrome.url = "";
+    state.navidrome.username = "";
+    state.navidrome.message = data.message || "Disconnected from Navidrome.";
+    state.navidrome.error = "";
+    await refreshNavidromeStatus();
+    await refreshLibraryAfterSourceChange();
+  } catch (error) {
+    state.navidrome.error = error.message || "Could not disconnect.";
+  }
+  renderSettingsSectionModal();
+}
+
+async function setNavidromeSourceMode(mode) {
+  state.navidrome.sourceMode = mode;
+  try {
+    await apiPost("/api/navidrome/source", { sourceMode: mode });
+    state.navidrome.message = `Library source set to ${mode}.`;
+    await refreshLibraryAfterSourceChange();
+  } catch (error) {
+    state.navidrome.error = error.message || "Could not update source mode.";
+  }
+  if (state.activeSettingsModal === "navidrome") renderSettingsSectionModal();
+}
+
+/* ==================== Cloud & NAS Sources ==================== */
+
+let cloudOAuthPollTimerId = 0;
+let cloudActivatePollTimerId = 0;
+
+async function refreshCloudSources() {
+  const data = await apiGet("/api/sources").catch(() => null);
+  if (!data) return;
+  state.cloudSources.loaded = true;
+  state.cloudSources.rcloneAvailable = Boolean(data.rcloneAvailable);
+  state.cloudSources.mountSupported = Boolean(data.mountSupported);
+  state.cloudSources.localBrowserAuth = Boolean(data.localBrowserAuth);
+  state.cloudSources.sources = Array.isArray(data.sources) ? data.sources : [];
+  if (!state.cloudSources.sources.some((s) => s.id === state.cloudSources.selectedId)) {
+    state.cloudSources.selectedId = state.cloudSources.sources[0]?.id || "";
+  }
+}
+
+async function startCloudOAuth() {
+  const provider = state.cloudSources.provider;
+  if (provider !== "drive" && provider !== "onedrive") return;
+  state.cloudSources.oauthStatus = "running";
+  state.cloudSources.oauthId = "";
+  state.cloudSources.oauthUrl = "";
+  state.cloudSources.oauthOpenedUrl = "";
+  state.cloudSources.oauthMessage = "Starting sign-in...";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/sources/oauth/start", { provider, mode: "local" });
+    state.cloudSources.oauthId = data.id || "";
+    state.cloudSources.oauthMessage = data.message || "Complete sign-in in your browser...";
+    if (state.cloudSources.oauthId) pollCloudOAuth();
+  } catch (error) {
+    state.cloudSources.oauthStatus = "failed";
+    state.cloudSources.oauthMessage = error.message || "Could not start sign-in.";
+  }
+  renderSettingsSectionModal();
+}
+
+function pollCloudOAuth() {
+  window.clearTimeout(cloudOAuthPollTimerId);
+  const oid = state.cloudSources.oauthId;
+  if (!oid || state.cloudSources.oauthStatus !== "running") return;
+  cloudOAuthPollTimerId = window.setTimeout(async () => {
+    const data = await apiGet(`/api/sources/oauth/status?id=${encodeURIComponent(oid)}`).catch(() => null);
+    if (!data || state.cloudSources.oauthId !== oid) return;
+    if (data.url) {
+      state.cloudSources.oauthUrl = data.url;
+      if (state.cloudSources.oauthOpenedUrl !== data.url) {
+        state.cloudSources.oauthOpenedUrl = data.url;
+        window.open(data.url, "_blank", "noopener");
+      }
+    }
+    if (data.status === "running") {
+      state.cloudSources.oauthMessage = data.url
+        ? "Complete sign-in in your browser (or click Open Sign-in)..."
+        : "Waiting for sign-in link...";
+      if (state.activeSettingsModal === "sources" && !shouldDeferSettingsRerender()) renderSettingsSectionModal();
+      pollCloudOAuth();
+      return;
+    }
+    state.cloudSources.oauthStatus = data.status || "failed";
+    state.cloudSources.oauthId = "";
+    state.cloudSources.oauthUrl = "";
+    if (data.status === "complete") {
+      await refreshCloudSources();
+      if (data.sourceId) state.cloudSources.selectedId = data.sourceId;
+      state.cloudSources.oauthMessage = "Account connected. Click Browse folder to choose your music folder.";
+    } else if (data.status === "cancelled") {
+      state.cloudSources.oauthMessage = "Sign-in cancelled.";
+    } else {
+      state.cloudSources.oauthMessage = data.message || "Cloud sign-in did not complete.";
+    }
+    if (state.activeSettingsModal === "sources") renderSettingsSectionModal();
+  }, 900);
+}
+
+async function cancelCloudOAuth() {
+  window.clearTimeout(cloudOAuthPollTimerId);
+  const oid = state.cloudSources.oauthId;
+  state.cloudSources.oauthStatus = "cancelled";
+  state.cloudSources.oauthId = "";
+  state.cloudSources.oauthUrl = "";
+  state.cloudSources.oauthMessage = "Sign-in cancelled.";
+  if (oid) {
+    await apiPost("/api/sources/oauth/cancel", { id: oid }).catch(() => {});
+  }
+  renderSettingsSectionModal();
+}
+
+async function connectCloudNas() {
+  const cs = state.cloudSources;
+  cs.nasName = String(el.settingsSectionBody?.querySelector("#cloud-nas-name")?.value ?? cs.nasName ?? "").trim();
+  cs.nasHost = String(el.settingsSectionBody?.querySelector("#cloud-nas-host")?.value ?? cs.nasHost ?? "").trim();
+  cs.nasUser = String(el.settingsSectionBody?.querySelector("#cloud-nas-user")?.value ?? cs.nasUser ?? "").trim();
+  cs.nasPassword = String(el.settingsSectionBody?.querySelector("#cloud-nas-pass")?.value ?? cs.nasPassword ?? "");
+  cs.nasDomain = String(el.settingsSectionBody?.querySelector("#cloud-nas-domain")?.value ?? cs.nasDomain ?? "").trim();
+  cs.busy = true;
+  cs.message = "Connecting to NAS...";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/sources/nas", {
+      name: cs.nasName,
+      host: cs.nasHost,
+      user: cs.nasUser,
+      password: cs.nasPassword,
+      domain: cs.nasDomain
+    });
+    cs.nasPassword = "";
+    await refreshCloudSources();
+    if (data.source?.id) cs.selectedId = data.source.id;
+    cs.message = data.message || "NAS connected. Click Browse folder to select your music folder.";
+  } catch (error) {
+    cs.message = error.message || "Could not connect to NAS.";
+  } finally {
+    cs.busy = false;
+    renderSettingsSectionModal();
+  }
+}
+
+async function openCloudFolderBrowser(sourceId, path = "") {
+  const cs = state.cloudSources;
+  cs.browsingSourceId = sourceId;
+  cs.browsePath = path;
+  cs.browseLoading = true;
+  cs.message = "";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiGet(`/api/sources/remote-contents?id=${encodeURIComponent(sourceId)}&path=${encodeURIComponent(path)}`);
+    cs.browsePath = data.path || "";
+    cs.browseDirectories = Array.isArray(data.directories) ? data.directories : [];
+    cs.browseMusicCount = Number(data.musicCount || 0);
+  } catch (error) {
+    cs.browseDirectories = [];
+    cs.browseMusicCount = 0;
+    cs.message = error.message || "Could not browse remote folder.";
+  } finally {
+    cs.browseLoading = false;
+    renderSettingsSectionModal();
+  }
+}
+
+async function activateCloudFolder() {
+  const cs = state.cloudSources;
+  if (!cs.browsingSourceId) return;
+  cs.busy = true;
+  cs.message = "Connecting read-only music stream...";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/sources/activate", {
+      id: cs.browsingSourceId,
+      folder: cs.browsePath || ""
+    });
+    cs.message = data.message || "Connecting read-only cloud stream...";
+    pollCloudActivation(cs.browsingSourceId);
+  } catch (error) {
+    cs.busy = false;
+    cs.message = error.message || "Could not activate cloud folder.";
+  }
+  renderSettingsSectionModal();
+}
+
+function pollCloudActivation(sourceId, attempt = 0) {
+  window.clearTimeout(cloudActivatePollTimerId);
+  cloudActivatePollTimerId = window.setTimeout(async () => {
+    await refreshCloudSources();
+    const src = state.cloudSources.sources.find((s) => s.id === sourceId);
+    if (!src || src.status === "failed") {
+      state.cloudSources.busy = false;
+      state.cloudSources.message = src?.error || "Could not stream remote folder.";
+      if (state.activeSettingsModal === "sources") renderSettingsSectionModal();
+      return;
+    }
+    if (src.status === "running" && attempt < 40) {
+      state.cloudSources.message = src.stage === "indexing" ? "Indexing cloud library..." : "Mounting read-only stream...";
+      if (state.activeSettingsModal === "sources" && !shouldDeferSettingsRerender()) renderSettingsSectionModal();
+      pollCloudActivation(sourceId, attempt + 1);
+      return;
+    }
+    state.cloudSources.busy = false;
+    state.cloudSources.message = `Streaming read-only from ${src.name}${src.folder ? ` (/${src.folder})` : ""}. Scanning library...`;
+    startLibraryScanPolling({ force: true });
+    if (state.activeSettingsModal === "sources") renderSettingsSectionModal();
+  }, 1200);
+}
+
+async function removeCloudSource() {
+  const cs = state.cloudSources;
+  const id = cs.selectedId || cs.sources?.[0]?.id || "";
+  if (!id) return;
+  const target = cs.sources.find((s) => s.id === id);
+  const confirmed = await openConfirmDialog({
+    title: "Remove Music Source",
+    message: `Remove "${target?.name || "this source"}"? No files on your cloud or NAS will be deleted.`,
+    confirmLabel: "Remove",
+    danger: true
+  });
+  if (!confirmed) return;
+  cs.busy = true;
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/sources/remove", { id });
+    if (cs.browsingSourceId === id) cs.browsingSourceId = "";
+    await refreshCloudSources();
+    cs.message = data.message || "Music source removed.";
+    startLibraryScanPolling({ force: true });
+  } catch (error) {
+    cs.message = error.message || "Could not remove music source.";
+  } finally {
+    cs.busy = false;
+    renderSettingsSectionModal();
+  }
+}
+
+/* ==================== PC Hardware Audio Helpers ==================== */
+
+async function applyPcMixerControl(control, patch = {}) {
+  if (!control) return;
+  try {
+    const data = await apiPost("/api/audio/mixer", {
+      alsa: state.settings.alsaDevice || "default",
+      control,
+      ...patch
+    });
+    state.settingsStatus = data.message || `${control} updated.`;
+    await refreshAudioDevices();
+  } catch (error) {
+    state.settingsStatus = error.message || "Hardware mixer update failed.";
+  }
+  if (state.activeSettingsModal === "audio") renderSettingsSectionModal();
+}
+
+async function testPcAudioOutput() {
+  state.settingsStatus = "Sending test tone...";
+  renderSettingsSectionModal();
+  try {
+    const data = await apiPost("/api/audio/test", { alsa: state.settings.alsaDevice || "default" });
+    state.settingsStatus = data.message || "Test tone sent.";
+  } catch (error) {
+    state.settingsStatus = error.message || "Test tone failed.";
+  }
+  if (state.activeSettingsModal === "audio") renderSettingsSectionModal();
 }
 
 function delay(ms) {

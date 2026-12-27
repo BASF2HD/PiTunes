@@ -1945,19 +1945,19 @@ body.is-player-fullscreen .player-fullscreen-button,
 }
 
 .search-result-item.search-result-radio {
-    grid-template-columns: minmax(0, 1fr) 40px 34px;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
     grid-template-areas:
-        "play logo actions"
-        "play logo actions"
-        "play logo actions";
+        "logo play actions"
+        "logo play actions"
+        "logo play actions";
     align-items: center;
     cursor: default;
 }
 
 .search-result-item.search-result-radio.search-result-radio-no-detail {
     grid-template-areas:
-        "play logo actions"
-        "play logo actions";
+        "logo play actions"
+        "logo play actions";
 }
 
 .search-result-play {
@@ -2364,9 +2364,9 @@ body.is-player-fullscreen .player-fullscreen-button,
 #settings-dropdown {
     left: auto;
     right: 0;
-    width: min(440px, calc(100vw - 16px));
-    max-width: min(440px, calc(100vw - 16px));
-    max-height: min(78vh, 620px);
+    width: min(264px, calc(100vw - 16px));
+    max-width: min(264px, calc(100vw - 16px));
+    max-height: min(78vh, 520px);
 }
 
 #system-info-modal .settings-close-btn {
@@ -4891,4 +4891,494 @@ body.is-touch-active * {
     body:not(.has-mouse-pointer) * {
         cursor: none !important;
     }
+}
+
+#song-drawer-context-menu.song-context-menu-floating,
+#radio-search-context-menu.song-context-menu-floating {
+    background: #181925;
+}
+.search-result-actions {
+    gap: 2px;
+}
+.search-result-actions .search-radio-heart {
+    font-size: 21px;
+}
+.search-result-actions [aria-pressed="true"] {
+    color: #ff769a;
+}
+
+/* ==================== Direct Settings Menu & Focused Modals ==================== */
+
+.settings-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.settings-menu-item {
+    padding: 8px 10px;
+}
+
+.settings-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+}
+
+.settings-menu-icon {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: rgba(232, 238, 255, 0.86);
+}
+
+.settings-menu-eq-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 6px;
+    border-radius: var(--menu-popover-radius);
+}
+
+.settings-menu-eq-wrap.is-selected {
+    background: rgba(112, 128, 255, 0.16);
+}
+
+.settings-menu-eq-open {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.settings-eq-pill {
+    flex: 0 0 auto;
+    min-width: 42px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(232, 236, 248, 0.82);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.settings-eq-pill.is-on {
+    background: rgba(59, 158, 255, 0.34);
+    border-color: rgba(108, 186, 255, 0.72);
+    color: #ffffff;
+}
+
+#settings-section-modal.settings-section-modal {
+    z-index: 240;
+}
+
+#settings-section-modal .settings-section-card {
+    width: min(460px, calc(100vw - 24px));
+    max-height: min(86vh, 660px);
+    background: rgba(12, 14, 24, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(20px) saturate(1.15);
+    -webkit-backdrop-filter: blur(20px) saturate(1.15);
+}
+
+#settings-section-modal .settings-section-card.is-equalizer {
+    width: min(600px, calc(100vw - 24px));
+    max-height: min(90vh, 620px);
+}
+
+#settings-section-modal .settings-section-card.is-sources {
+    width: min(500px, calc(100vw - 24px));
+}
+
+#settings-section-modal .settings-section-header {
+    padding: 10px 14px;
+    align-items: center;
+}
+
+#settings-section-modal .settings-section-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px 16px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-width: thin;
+}
+
+#settings-section-modal .settings-section-body::-webkit-scrollbar {
+    width: 8px;
+}
+
+#settings-section-modal .settings-section-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+}
+
+.settings-modal-form {
+    padding-right: 0;
+    display: grid;
+    gap: 10px;
+}
+
+.settings-modal-intro {
+    font-size: 12px;
+    line-height: 1.4;
+    color: rgba(206, 214, 236, 0.78);
+}
+
+.settings-text-input,
+.settings-select {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: var(--menu-popover-radius);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 0, 0, 0.34);
+    color: rgba(248, 250, 255, 0.96);
+    font-size: 13px;
+    outline: none;
+}
+
+.settings-text-input:focus,
+.settings-select:focus {
+    border-color: rgba(128, 168, 255, 0.7);
+}
+
+.settings-select option {
+    background: #141724;
+    color: #f4f6ff;
+}
+
+.settings-inline-field {
+    display: grid;
+    gap: 5px;
+}
+
+.settings-field-label {
+    color: rgba(192, 200, 224, 0.72);
+    font-size: var(--menu-item-meta-size);
+    font-weight: 600;
+}
+
+.settings-primary-btn {
+    background: rgba(74, 132, 255, 0.32);
+    border-color: rgba(114, 166, 255, 0.56);
+    color: #ffffff;
+}
+
+.settings-primary-btn:hover:not(:disabled) {
+    background: rgba(74, 132, 255, 0.44);
+}
+
+.settings-link-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+}
+
+.settings-wide-action-btn {
+    width: 100%;
+    padding: 9px 12px;
+    text-align: center;
+}
+
+.settings-diag-banner {
+    padding: 8px 10px;
+    border-radius: var(--menu-popover-radius);
+    border: 1px solid rgba(255, 190, 92, 0.35);
+    background: rgba(255, 174, 66, 0.12);
+    color: rgba(255, 228, 178, 0.94);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+/* ==================== Cloud & NAS Sources Browser ==================== */
+
+.sources-smb-grid {
+    gap: 8px;
+}
+
+.sources-folder-browser {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border-radius: var(--menu-popover-radius);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(0, 0, 0, 0.24);
+}
+
+.sources-folder-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sources-folder-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(242, 246, 255, 0.92);
+}
+
+.sources-folder-nav {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.sources-folder-meta {
+    font-size: 11px;
+    color: rgba(196, 204, 228, 0.72);
+}
+
+.sources-folder-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 180px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-width: thin;
+}
+
+.sources-folder-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border: none;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(242, 246, 255, 0.94);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sources-folder-item:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.sources-folder-chevron {
+    color: rgba(200, 208, 232, 0.6);
+    font-size: 15px;
+    line-height: 1;
+}
+
+/* ==================== PC Hardware Audio Controls ==================== */
+
+.pc-mixer-grid {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.pc-mixer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: rgba(232, 238, 252, 0.9);
+}
+
+.pc-mixer-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pc-mixer-range {
+    width: 120px;
+    accent-color: #ffffff;
+}
+
+/* ==================== 10-Band Graphic Equalizer Modal ==================== */
+
+.eq-modal-wrap {
+    display: grid;
+    gap: 12px;
+}
+
+.eq-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.eq-power-btn {
+    min-width: 72px;
+}
+
+.eq-power-btn.is-on {
+    background: rgba(59, 158, 255, 0.34);
+    border-color: rgba(108, 186, 255, 0.72);
+    color: #ffffff;
+}
+
+.eq-preset-select {
+    flex: 1 1 150px;
+    min-width: 120px;
+}
+
+.eq-bands-grid {
+    display: grid;
+    grid-template-columns: repeat(11, minmax(0, 1fr));
+    gap: 4px;
+    padding: 12px 6px 8px;
+    border-radius: var(--menu-popover-radius);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.28);
+    transition: opacity 0.16s ease;
+}
+
+.eq-bands-grid.is-bypassed {
+    opacity: 0.56;
+}
+
+.eq-band-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.eq-preamp-col {
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    padding-right: 4px;
+}
+
+.eq-band-db {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(224, 232, 252, 0.84);
+    white-space: nowrap;
+}
+
+.eq-slider-shell {
+    width: 28px;
+    height: 176px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.eq-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 170px;
+    height: 22px;
+    background: transparent;
+    outline: none;
+    cursor: pointer;
+    touch-action: none;
+    transform: rotate(-90deg);
+    transform-origin: center center;
+}
+
+.eq-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
+        to right,
+        rgba(255, 255, 255, 0.92) 0 var(--eq-progress, 50%),
+        rgba(255, 255, 255, 0.2) var(--eq-progress, 50%) 100%
+    );
+}
+
+.eq-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: none;
+    margin-top: -5px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.eq-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.2);
+}
+
+.eq-slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+}
+
+.eq-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: none;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.eq-band-freq {
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(196, 206, 232, 0.78);
+    white-space: nowrap;
+}
+
+.eq-save-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+}
+
+@media (max-width: 560px) {
+    .eq-bands-grid {
+        overflow-x: auto;
+        grid-template-columns: repeat(11, minmax(38px, 1fr));
+    }
+
+    .eq-slider-shell {
+        height: 152px;
+    }
+
+    .eq-slider {
+        width: 146px;
+    }
+}
+
+.wifi-network-list {
+    max-height: 170px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-width: thin;
+}
+
+.wifi-network-list::-webkit-scrollbar {
+    width: 7px;
+}
+
+.wifi-network-list::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import uuid
@@ -22,6 +23,7 @@ _DEFAULT: dict[str, Any] = {
     "favouriteAlbums": [],
     "playlists": [],
     "radioStations": [],
+    "smartPlaylists": [],
 }
 
 
@@ -63,7 +65,7 @@ def _seed_radio_stations(store: dict[str, Any]) -> None:
 
 
 def _save_unlocked(store: dict[str, Any]) -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _USERDATA_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = _USERDATA_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(store, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(_USERDATA_FILE)
@@ -105,6 +107,8 @@ def _normalize_station(item: dict[str, Any], source: str = "manual") -> dict[str
         "homepage": str(item.get("homepage") or ""),
         "favicon": _sanitize_favicon(item.get("favicon") or item.get("favicon_url") or item.get("artUrl")),
         "country": str(item.get("country") or item.get("countrycode") or ""),
+        "codec": str(item.get("codec") or "")[:32],
+        "bitrate": int(item["bitrate"]) if str(item.get("bitrate", "")).isdigit() and len(str(item["bitrate"])) < 7 else 0,
         "tags": str(tags),
         "source": str(item.get("source") or source),
         "externalUuid": str(item.get("externalUuid") or item.get("stationuuid") or ""),
@@ -122,6 +126,8 @@ def _public_station(station: dict[str, Any]) -> dict[str, Any]:
         "streamUrl": station["url"],
         "homepage": station.get("homepage") or "",
         "country": station.get("country") or "",
+        "codec": station.get("codec") or "",
+        "bitrate": station.get("bitrate") or 0,
         "genre": tags,
         "tags": tags,
         "artUrl": _sanitize_favicon(station.get("favicon")),
@@ -179,6 +185,64 @@ def set_favourite_album(album_id: str, starred: bool) -> None:
 def list_playlists() -> list[dict[str, Any]]:
     store = _load_unlocked()
     return deepcopy(store.get("playlists") or [])
+
+
+def list_smart_playlists() -> list[dict[str, Any]]:
+    with _LOCK:
+        return deepcopy(_load_unlocked().get("smartPlaylists") or [])
+
+
+def import_browser_data(payload: dict[str, Any]) -> dict[str, Any]:
+    """Explicit additive import preserving smart playlist definitions verbatim."""
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
+        raise ValueError("A schemaVersion 1 PiTunes browser export is required")
+    if payload.get("product") not in ("PiTunes", "PiTunes-Native"):
+        raise ValueError("The export is not a PiTunes browser export")
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if len(encoded) > 1024 * 1024:
+        raise ValueError("Browser export exceeds 1 MiB")
+    definitions = payload.get("smartPlaylists")
+    if not isinstance(definitions, list) or len(definitions) > 1000:
+        raise ValueError("smartPlaylists must be an array of at most 1000 definitions")
+    seen = set()
+    for item in definitions:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+            raise ValueError("Every smart playlist requires its original string id")
+        if not isinstance(item.get("name"), str) or not item["name"].strip():
+            raise ValueError("Every smart playlist requires a name")
+        if item["id"] in seen:
+            raise ValueError("Duplicate smart playlist IDs in export")
+        seen.add(item["id"])
+        if not isinstance(item.get("rules", []), list) or len(item.get("rules", [])) > 128:
+            raise ValueError("Invalid smart playlist rule array")
+    preference_keys = {
+        "pitunes-output-route", "pitunes-music-folder", "pitunes-browse-state",
+        "pitunes-browser-repeat-mode", "pitunes-browser-shuffle", "pitunes-album-info-font-scale",
+        "pitunes-browse-sort-default-year-desc-v1",
+    }
+    preferences = payload.get("preferences", {})
+    if not isinstance(preferences, dict) or set(preferences) - preference_keys:
+        raise ValueError("Export contains unsupported preference keys")
+    with _LOCK:
+        if _USERDATA_FILE.exists():
+            try:
+                original = json.loads(_USERDATA_FILE.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError("User data is unreadable; repair or restore it before import") from exc
+            if not isinstance(original, dict):
+                raise ValueError("User data is not an object; import refused")
+        store = _load_unlocked()
+        current = {item["id"]: item for item in store.get("smartPlaylists", [])}
+        for item in definitions:
+            if item["id"] in current and current[item["id"]] != item:
+                raise ValueError("A different smart playlist already has ID " + item["id"])
+        added = [deepcopy(item) for item in definitions if item["id"] not in current]
+        store.setdefault("smartPlaylists", []).extend(added)
+        store["browserMigrationPreferences"] = deepcopy(preferences)
+        store["browserMigrationDigest"] = hashlib.sha256(encoded).hexdigest()
+        _save_unlocked(store)
+    return {"ok": True, "imported": len(added), "preserved": len(current),
+            "message": f"Saved {len(added)} smart playlist definitions."}
 
 
 def create_playlist(name: str, track_ids: list[str] | str | None = None) -> dict[str, Any]:
@@ -282,13 +346,18 @@ def add_radio_station(body: dict[str, Any]) -> dict[str, Any]:
 
     def mutate(store):
         stations = list(store.get("radioStations") or [])
-        if external_uuid:
-            for existing in stations:
-                if existing.get("externalUuid") == external_uuid:
-                    return _public_station(existing)
         station = _normalize_station(payload, source=str(payload.get("source") or "manual"))
         if not station:
             raise ValueError("name and stream url are required")
+        for existing in stations:
+            if existing.get("url") != station["url"] and (
+                not external_uuid or existing.get("externalUuid") != external_uuid
+            ):
+                continue
+            for field in ("favicon", "codec", "bitrate", "externalUuid"):
+                if not existing.get(field) and station[field]:
+                    existing[field] = station[field]
+            return _public_station(existing)
         station["favourite"] = bool(payload.get("favourite"))
         stations.append(station)
         store["radioStations"] = stations
@@ -330,3 +399,49 @@ def remove_radio_station(station_id: str) -> bool:
         return len(store.get("radioStations") or []) < before
 
     return bool(_with_store(mutate))
+
+
+def sync_navidrome_userdata(
+    fav_albums: set[str],
+    fav_tracks: set[str],
+    nav_album_ids: set[str],
+    playlists: list[dict[str, Any]],
+    radio_stations: list[dict[str, Any]],
+) -> None:
+    """Replace only Navidrome-sourced favourites/playlists/stations while preserving all local userdata."""
+
+    def mutate(store):
+        existing_tracks = [
+            str(v) for v in (store.get("favouriteTracks") or []) if not str(v).startswith("navidrome:")
+        ]
+        for tid in sorted(fav_tracks):
+            if tid not in existing_tracks:
+                existing_tracks.append(tid)
+        store["favouriteTracks"] = existing_tracks
+
+        existing_albums = [
+            str(v) for v in (store.get("favouriteAlbums") or []) if str(v) not in nav_album_ids
+        ]
+        for aid in sorted(fav_albums):
+            if aid not in existing_albums:
+                existing_albums.append(aid)
+        store["favouriteAlbums"] = existing_albums
+
+        local_playlists = [
+            p for p in (store.get("playlists") or []) if not str(p.get("id") or "").startswith("navidrome:")
+        ]
+        store["playlists"] = local_playlists + list(playlists)
+
+        local_stations = [
+            s for s in (store.get("radioStations") or []) if not str(s.get("id") or "").startswith("navidrome:")
+        ]
+        existing_urls = {str(s.get("url") or "").strip().lower() for s in local_stations}
+        merged_stations = list(local_stations)
+        for item in radio_stations:
+            normalized = _normalize_station(item, source="navidrome")
+            if normalized and normalized["url"].strip().lower() not in existing_urls:
+                merged_stations.append(normalized)
+                existing_urls.add(normalized["url"].strip().lower())
+        store["radioStations"] = merged_stations
+
+    _with_store(mutate)

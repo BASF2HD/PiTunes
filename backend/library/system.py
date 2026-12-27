@@ -110,7 +110,7 @@ def _memory_usage() -> dict[str, str]:
         if line.lower().startswith("mem:"):
             parts = line.split()
             if len(parts) >= 3:
-                return {"total": parts[1], "used": parts[2], "available": parts[3] if len(parts) > 3 else ""}
+                return {"total": parts[1], "used": parts[2], "available": parts[6] if len(parts) >= 7 else (parts[3] if len(parts) > 3 else "")}
     return {}
 
 
@@ -126,6 +126,9 @@ def _os_release() -> dict[str, str]:
 
 def _board_model() -> str:
     model = _read_text(Path("/proc/device-tree/model")).replace("\x00", "")
+    if model:
+        return model
+    model = _read_text(Path("/sys/class/dmi/id/product_name"))
     if model:
         return model
     cpuinfo = _read_text(Path("/proc/cpuinfo"))
@@ -216,6 +219,8 @@ def _is_installed_app(base: Path) -> bool:
 
 
 def _update_supported(base: Path, current_full: str) -> bool:
+    if Path("/etc/pitunes-pc-image").is_file():
+        return False
     return bool(current_full and _is_installed_app(base) and _update_script(base).exists() and UPDATE_SERVICE_FILE.exists())
 
 

@@ -5,15 +5,19 @@ import threading
 import time
 import types
 import unittest
+from typing import Any
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from playback_modes import mode_commands
+from mpd_client import MPDClient
+from unittest.mock import Mock
 from shared import ApiError, mpd_quote
 
 
 def load_functions(file, names, context):
+    context.setdefault("Any", Any)
     tree = ast.parse((ROOT / file).read_text())
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert len(functions) == len(names)
@@ -72,11 +76,14 @@ class PlaybackModesTest(unittest.TestCase):
         with self.assertRaises(ApiError) as error:
             context["compat_player_post"]("/api/player/options", {"shuffle": False})
         self.assertEqual(error.exception.status, 409)
+        with self.assertRaisesRegex(ApiError, "next song"):
+            context["compat_player_post"]("/api/player/next", {})
         self.assertEqual(len(mpd.commands), 1)
 
     def test_status_exposes_native_modes_to_all_clients(self):
         mpd = FakeMPD()
-        mpd.status = {"repeat": "1", "single": "1", "random": "1", "state": "play"}
+        mpd.status = {"repeat": "1", "single": "1", "random": "1", "state": "play", "bitrate": "920", "songid": "12"}
+        mpd.single_map = lambda command: mpd.status if command == "status" else {"file": "album/song.flac", "Id": "12"}
         context = {"mpd": mpd, "as_track": lambda song: {"file": song["file"]},
                    "get_external_input_state": None, "sync_local_playback_takeover": None,
                    "_is_radio_stream_uri": lambda uri: False, "_with_ui_context": lambda payload: payload}
@@ -85,6 +92,21 @@ class PlaybackModesTest(unittest.TestCase):
         self.assertTrue(status["repeat"])
         self.assertTrue(status["single"])
         self.assertTrue(status["random"])
+        self.assertEqual(status["bitrate"], 920)
+        mpd.status["songid"] = "13"
+        self.assertEqual(context["compat_player_state"]()["status"]["bitrate"], 0)
+
+    def test_native_play_forwards_browse_context_and_pause_preserves_it(self):
+        mpd = FakeMPD()
+        play_track = Mock()
+        context = {"mpd": mpd, "play_track": play_track, "_external_transport_action": lambda *args: None,
+                   "note_playback_activity": lambda: None, "compat_player_state": lambda: {}}
+        load_functions("backend/server.py", {"compat_player_post"}, context)
+        browse = {"mode": "artist", "selectedArtist": "Artist", "albumBrowseSort": "title"}
+        context["compat_player_post"]("/api/player/play", {"file": "one.flac", "browseContext": browse})
+        self.assertEqual(play_track.call_args.args[0]["browseContext"], browse)
+        context["compat_player_post"]("/api/player/pause", {})
+        self.assertEqual(mpd.commands, ["pause 1"])
 
     def queue_fixture(self):
         mpd = FakeMPD()
@@ -94,7 +116,8 @@ class PlaybackModesTest(unittest.TestCase):
                    "note_playback_activity": lambda: None, "log_playback": lambda *args, **kw: None,
                    "set_play_context": lambda **kw: None, "SYNC_QUEUE_HEAD": 0,
                    "lib_ui_context": types.SimpleNamespace(publish_playback=lambda *args, **kw: None),
-                   "_file_exists_in_library": lambda uri: True}
+                   "_file_exists_in_library": lambda uri: True,
+                   "pitunes_stream_url": lambda uri, port: f"http://127.0.0.1:{port}/api/stream?file={uri}"}
         class DeferredThread:
             def __init__(self, target, **kwargs):
                 self.target = target
@@ -122,6 +145,19 @@ class PlaybackModesTest(unittest.TestCase):
         self.assertEqual(mpd.queue, ["a.wav", "b.wav"])
         self.assertEqual(mpd.playing_file, "b.wav")
 
+    def test_native_song_shelf_queues_more_than_its_loaded_page(self):
+        mpd, workers, context = self.queue_fixture()
+        lookup = Mock(return_value=["a.wav", "b.wav", "c.wav"])
+        context["lib_queries"] = types.SimpleNamespace(list_all_track_files=lookup)
+        context["play_queue_fast"](
+            target_uri="b.wav", queue=["b.wav"], album_id="1", continuous=False,
+            browse_context={"trackShelf": "library", "songBrowseSort": "title", "librarySource": "navidrome"},
+        )
+        lookup.assert_called_once_with(sort="title", source="navidrome")
+        self.assertEqual(mpd.playing_file, "b.wav")
+        workers[0]()
+        self.assertEqual(mpd.queue, ["a.wav", "b.wav", "c.wav"])
+
     def test_cancelled_queue_cannot_append_to_a_new_selection(self):
         mpd, workers, context = self.queue_fixture()
         context["play_queue_fast"](target_uri="b.flac", queue=["a.flac", "b.flac", "c.flac"], album_id="1")
@@ -138,6 +174,63 @@ class PlaybackModesTest(unittest.TestCase):
                        "_play_context": {"continuous": True, "album_id": "1"}}
             load_functions("backend/playback.py", {"maybe_continue_next_album"}, context)
             self.assertFalse(context["maybe_continue_next_album"]())
+
+    def test_mpd_ack_does_not_replay_a_mutation(self):
+        client = MPDClient()
+        stream = Mock()
+        stream.readline.return_value = b"ACK [55@0] {next} Not playing\n"
+        client._get_socket = Mock(return_value=(None, stream))
+        with self.assertRaisesRegex(ApiError, "Not playing"):
+            client.command("next")
+        stream.write.assert_called_once_with(b"next\n")
+
+    def test_local_file_can_play_before_mpd_finishes_indexing(self):
+        mpd, _, context = self.queue_fixture()
+        original = mpd.command
+
+        def command(value):
+            if value == 'add "track.flac"':
+                raise ApiError(502, "ACK [50@0] {add} No such directory")
+            return original(value)
+
+        mpd.command = command
+        context["play_queue_fast"](target_uri="track.flac", queue=["track.flac"], album_id="1")
+        self.assertEqual(mpd.playing_file, "http://127.0.0.1:8080/api/stream?file=track.flac")
+
+    def test_stopped_next_uses_queue_position_and_preserves_audio_error(self):
+        mpd = FakeMPD()
+        mpd.queue = ["a.flac", "b.flac"]
+        context = {"mpd": mpd, "ApiError": ApiError, "_play_lock": threading.Lock(),
+                   "_continue_lock": threading.Lock(), "_play_context": {},
+                   "_mpd_append_pending": lambda: False}
+        load_functions("backend/playback.py", {"_status_int", "next_track_or_album"}, context)
+        mpd.status = {"state": "stop", "song": "0", "playlistlength": "2"}
+        context["next_track_or_album"]()
+        self.assertEqual(mpd.commands, ["play 1"])
+        mpd.status["error"] = "Failed to open ALSA output"
+        with self.assertRaisesRegex(ApiError, "Failed to open ALSA output"):
+            context["next_track_or_album"]()
+        self.assertEqual(mpd.commands, ["play 1"])
+
+    def test_next_skips_tracks_then_advances_album_in_original_browse_order(self):
+        mpd = FakeMPD()
+        advanced = []
+        order = {"albumBrowseSort": "year-desc", "mode": "album"}
+        context = {
+            "mpd": mpd, "ApiError": ApiError, "_play_lock": threading.Lock(), "_continue_lock": threading.Lock(),
+            "_play_context": {"continuous": True, "album_id": "7", "browse_context": order},
+            "_mpd_append_pending": lambda: False,
+            "next_album_id_after": lambda current, browse: "8" if current == "7" and browse == order else "",
+            "append_album_and_play": lambda album, **kw: advanced.append((album, kw["browse_context"])) or True,
+        }
+        load_functions("backend/playback.py", {"_status_int", "next_track_or_album"}, context)
+        mpd.status = {"song": "0", "playlistlength": "2"}
+        context["next_track_or_album"]()
+        self.assertEqual(mpd.commands, ["next"])
+        mpd.status["song"] = "1"
+        context["next_track_or_album"]()
+        self.assertEqual(mpd.commands, ["next"])
+        self.assertEqual(advanced, [("8", order)])
 
 
 if __name__ == "__main__":

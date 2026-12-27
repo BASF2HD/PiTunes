@@ -6,8 +6,10 @@ import json
 import mimetypes
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,12 +37,17 @@ from shared import (
 )
 
 from library import art_resolver
-from library.db import album_count, init_db, load_app_settings, save_app_settings
+from library.db import album_count, get_connection, init_db, load_app_settings, save_app_settings
 from library.scanner import mark_interrupted_scans, note_playback_activity, scan_status, start_scan
 from library import queries as lib_queries
 from library import userdata as lib_userdata
 from library import radio_browser as lib_radio_browser
 from library import ui_context as lib_ui_context
+
+try:
+    import navidrome as lib_navidrome
+except ImportError:
+    lib_navidrome = None  # type: ignore
 
 try:
     from library import system as lib_system
@@ -75,16 +82,25 @@ try:
 except ImportError:
     mount_selected_storage = network_storage_configure = network_storage_status = None  # type: ignore
 try:
-    from audio_output import apply_audio_output, audio_devices_payload, normalize_route
+    from audio_output import apply_audio_output, apply_pc_mixer, audio_devices_payload, normalize_route, test_pc_audio
 except ImportError:
-    apply_audio_output = None  # type: ignore
+    apply_audio_output = apply_pc_mixer = test_pc_audio = None  # type: ignore
     audio_devices_payload = None  # type: ignore
     normalize_route = None  # type: ignore
 try:
-    from playback import clear_continuous_playback, play_queue_fast, start_mpd_idle_watcher
+    from equalizer import apply_startup_equalizer, get_equalizer_payload, update_equalizer
+except ImportError:
+    apply_startup_equalizer = get_equalizer_payload = update_equalizer = None  # type: ignore
+try:
+    import cloud_sources as lib_cloud_sources
+except ImportError:
+    lib_cloud_sources = None  # type: ignore
+try:
+    from playback import clear_continuous_playback, next_track_or_album, play_queue_fast, start_mpd_idle_watcher
 except ImportError:
     clear_continuous_playback = None  # type: ignore
     play_queue_fast = None  # type: ignore
+    next_track_or_album = None  # type: ignore
     start_mpd_idle_watcher = None  # type: ignore
 
 def ensure_dirs():
@@ -160,9 +176,25 @@ def selected_music_available():
     return music_found(music_root())
 
 
+def navidrome_albums_present():
+    if not lib_navidrome:
+        return False
+    try:
+        cfg = lib_navidrome.load_config()
+        if not (cfg.get("url") and cfg.get("username") and cfg.get("password")):
+            return False
+        return bool(
+            get_connection().execute(
+                "SELECT 1 FROM albums WHERE source = 'navidrome' LIMIT 1"
+            ).fetchone()
+        )
+    except Exception:
+        return False
+
+
 def use_library():
     try:
-        return selected_music_available() and lib_queries.library_ready()
+        return lib_queries.library_ready() and (selected_music_available() or navidrome_albums_present())
     except Exception:
         return False
 
@@ -186,7 +218,7 @@ def collect_values(entries, key):
 
 def as_track(entry):
     file_uri = first_value(entry.get("file"))
-    file_uri = pitunes_stream_file(file_uri) or file_uri
+    file_uri = pitunes_stream_file(file_uri) or navidrome_stream_file(file_uri) or file_uri
     title = first_value(entry.get("Title")) or first_value(entry.get("Name")) or Path(file_uri).stem
     track_artist = first_value(entry.get("Artist")) or ""
     singer = first_value(entry.get("Singer")) or ""
@@ -199,8 +231,11 @@ def as_track(entry):
     if use_library() and file_uri:
         try:
             row = lib_queries.get_connection().execute(
-                "SELECT album_id, albums.title AS album_title, albums.year AS album_year FROM tracks "
+                "SELECT tracks.title AS track_title, tracks.artist AS track_artist, tracks.duration_sec, "
+                "tracks.track_number, tracks.album_id, albums.title AS album_title, albums.year AS album_year, "
+                "ar.name AS artist_name FROM tracks "
                 "LEFT JOIN albums ON albums.id = tracks.album_id "
+                "LEFT JOIN artists ar ON ar.id = albums.artist_id "
                 "WHERE tracks.file_path = ? LIMIT 1",
                 (file_uri,),
             ).fetchone()
@@ -209,6 +244,17 @@ def as_track(entry):
                 if row["album_title"]:
                     album = row["album_title"]
                 year = year or str(row["album_year"] or "")
+                if row["track_title"] and (not first_value(entry.get("Title")) or file_uri.startswith("navidrome:")):
+                    title = row["track_title"]
+                if row["track_artist"] and not track_artist:
+                    track_artist = row["track_artist"]
+                    artist = track_artist
+                elif row["artist_name"] and artist == "Unknown artist":
+                    artist = row["artist_name"]
+                if duration <= 0 and row["duration_sec"]:
+                    duration = float(row["duration_sec"])
+                if not track and row["track_number"]:
+                    track = str(row["track_number"])
         except Exception:
             pass
     payload = {
@@ -217,6 +263,9 @@ def as_track(entry):
         "artist": artist,
         "trackArtist": track_artist,
         "singer": singer,
+        "albumArtist": first_value(entry.get("AlbumArtist")) or "",
+        "composer": first_value(entry.get("Composer")) or "",
+        "genre": first_value(entry.get("Genre")) or "",
         "year": year,
         "album": album,
         "track": track,
@@ -245,15 +294,20 @@ def api_status():
         playlist_length = int(status.get("playlistlength", "0"))
     if status.get("song", "0").lstrip("-").isdigit():
         playlist_position = int(status.get("song", "0"))
+    bitrate = str(status.get("bitrate") or "")
+    if not bitrate.isdigit() or not song.get("Id") or song["Id"] != status.get("songid"):
+        bitrate = "0"
     return {
         "state": status.get("state", "stop"),
         "volume": int(status.get("volume", "0")) if status.get("volume", "0").lstrip("-").isdigit() else 0,
         "elapsed": elapsed,
         "duration": duration,
+        "bitrate": int(bitrate),
         "song": as_track(song) if song else None,
         "playlistlength": playlist_length,
         "playlistposition": playlist_position,
         "updating_db": status.get("updating_db"),
+        "playbackError": status.get("error", ""),
         "repeat": status.get("repeat") == "1",
         "random": status.get("random") == "1",
         "single": status.get("single") == "1",
@@ -453,17 +507,35 @@ def compat_favourites():
     }
 
 
-def compat_starred_tracks():
+def compat_starred_tracks(query=None):
+    count_only = first_value((query or {}).get("limit")) == "0"
     if not use_library():
-        return {"tracks": []}
-    return lib_queries.list_starred_tracks(sorted(lib_userdata.favourite_tracks()))
+        return {"total": 0} if count_only else {"tracks": []}
+    return lib_queries.list_starred_tracks(sorted(lib_userdata.favourite_tracks()), count_only=count_only)
 
 
 def _is_radio_stream_uri(uri: str) -> bool:
     value = str(uri or "").strip().lower()
-    if pitunes_stream_file(value):
+    if pitunes_stream_file(value) or navidrome_stream_file(value):
         return False
     return value.startswith("http://") or value.startswith("https://")
+
+
+def navidrome_stream_file(uri: str) -> str:
+    value = str(uri or "").strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlparse(value)
+    except Exception:
+        return ""
+    if parsed.path != "/api/navidrome/stream":
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost"):
+        return ""
+    song_id = first_value(parse_qs(parsed.query).get("id"))
+    return f"navidrome:{song_id}" if song_id else ""
 
 
 def pitunes_stream_file(uri: str) -> str:
@@ -486,6 +558,9 @@ def pitunes_stream_url(uri: str) -> str:
     return f"http://127.0.0.1:{LISTEN_PORT}/api/stream?file={quote(_normalize_mpd_uri(uri))}"
 
 
+_radio_preview = {}
+
+
 def _radio_player_payload(status, song):
     track = as_track(song) if song else {}
     file_uri = track.get("file") or ""
@@ -495,11 +570,21 @@ def _radio_player_payload(status, song):
             if item.get("url") == file_uri or item.get("streamUrl") == file_uri:
                 station = item
                 break
-    title = (station or {}).get("name") or track.get("title") or "Internet Radio"
-    subtitle = (station or {}).get("genre") or (station or {}).get("tags") or "Internet radio"
+    preview = _radio_preview
+    if not station:
+        station = preview if preview.get("url") == file_uri else {}
+    stream = dict(station)
+    title = station.get("name") or (song or {}).get("Name") or "Internet Radio"
+    subtitle = station.get("genre") or station.get("tags") or "Internet radio"
+    now_playing = str((song or {}).get("Title") or "").strip()
+    bitrate = str(status.get("bitrate") or "")
+    stream.update(name=title, url=file_uri, streamUrl=file_uri)
+    stream["nowPlaying"] = now_playing if now_playing.casefold() != title.casefold() else ""
+    if bitrate.isdigit() and int(bitrate) > 0:
+        stream["bitrate"] = int(bitrate)
     return {
         "inputSource": "radio",
-        "radio": station or {"name": title, "url": file_uri, "streamUrl": file_uri},
+        "radio": stream,
         "status": {
             "state": status.get("state", "stop"),
             "volume": int(status.get("volume", "0")) if str(status.get("volume", "0")).lstrip("-").isdigit() else 0,
@@ -532,6 +617,17 @@ def compat_radio_search(query):
         results = lib_radio_browser.search_stations(q, country, tag, limit, offset)
     except Exception as exc:
         return {"stations": [], "error": str(exc), "offset": offset, "limit": limit, "hasMore": False}
+    saved = lib_userdata.list_radio_stations("all")
+    by_uuid = {item["externalUuid"]: item for item in saved if item["externalUuid"]}
+    by_url = {item["url"]: item for item in saved}
+    results = list(results)
+    for index, station in enumerate(results):
+        match = by_uuid.get(station.get("externalUuid")) or by_url.get(station.get("url"))
+        if match:
+            results[index] = {**station, **match, "saved": True,
+                              "artUrl": match.get("artUrl") or station.get("favicon", ""),
+                              "codec": match.get("codec") or station.get("codec", ""),
+                              "bitrate": match.get("bitrate") or station.get("bitrate", 0)}
     return {
         "stations": results,
         "offset": offset,
@@ -545,6 +641,12 @@ def post_radio_station(body):
         station = lib_userdata.add_radio_station(body)
     except ValueError as exc:
         raise ApiError(400, str(exc)) from exc
+    if lib_navidrome:
+        lib_navidrome.push_radio_station(
+            str(station.get("name") or ""),
+            str(station.get("url") or station.get("streamUrl") or ""),
+            str(station.get("homepage") or ""),
+        )
     return {"ok": True, "station": station}
 
 
@@ -586,14 +688,14 @@ def play_radio(body):
         raise ApiError(400, "stationId or url required")
     if not _is_radio_stream_uri(url):
         raise ApiError(400, "Invalid stream URL")
+    global _radio_preview
+    _radio_preview = {"url": url, "name": name, "codec": body.get("codec"), "bitrate": body.get("bitrate"),
+                      "artUrl": body.get("favicon")}
     mpd.command("clear")
     mpd.command("add " + mpd_quote(url))
     mpd.command("play")
     status = mpd.single_map("status")
     song = mpd.single_map("currentsong")
-    if song:
-        song["Title"] = name
-        song["Album"] = "Internet radio"
     lib_ui_context.publish_playback(
         "radio",
         radioScope="all",
@@ -633,9 +735,13 @@ def post_favourites(body):
         starred = bool(starred)
     if track_id:
         lib_userdata.set_favourite_track(track_id, starred)
+        if lib_navidrome:
+            lib_navidrome.push_favourite(track_id=track_id, starred=starred)
         return {"ok": True, "starred": starred, "trackId": track_id}
     if album_id:
         lib_userdata.set_favourite_album(str(album_id), starred)
+        if lib_navidrome:
+            lib_navidrome.push_favourite(album_id=str(album_id), starred=starred)
         return {"ok": True, "starred": starred, "albumId": str(album_id)}
     raise ApiError(400, "trackId or albumId required")
 
@@ -662,6 +768,8 @@ def post_playlist_add_track(body):
     playlist = lib_userdata.add_track_to_playlist(playlist_id, track_id)
     if not playlist:
         raise ApiError(404, "Playlist not found")
+    if lib_navidrome:
+        lib_navidrome.push_playlist_track(playlist_id, track_id)
     return {"ok": True, "playlist": playlist}
 
 
@@ -722,8 +830,10 @@ def compat_player_state():
             "volume": status.get("volume", 0),
             "elapsed": status.get("elapsed", 0),
             "duration": status.get("duration", 0),
+            "bitrate": status.get("bitrate", 0),
             "playlistlength": status.get("playlistlength", 0),
             "playlistposition": status.get("playlistposition", 0),
+            "playbackError": status.get("playbackError", ""),
             "repeat": status.get("repeat", False),
             "single": status.get("single", False),
             "random": status.get("random", False),
@@ -734,7 +844,13 @@ def compat_player_state():
             "Album": song.get("album", ""),
             "file": song.get("file", ""),
             "Time": song.get("duration", 0),
+            "Track": song.get("track", ""),
+            "AlbumArtist": song.get("albumArtist", ""),
+            "Singer": song.get("singer", ""),
+            "Composer": song.get("composer", ""),
+            "Genre": song.get("genre", ""),
             "albumId": song.get("albumId") or song.get("album_id") or "",
+            "year": song.get("year") or "",
         },
     }
     return _with_ui_context(payload)
@@ -930,6 +1046,8 @@ def usb_music_roots(selected, selected_device):
         label = item.get("label") or Path(path).name
         size = item.get("size") or ""
         mountpoint = item.get("mountpoint") or ""
+        if mountpoint in {"/", "/boot", "/boot/efi", "/boot/firmware"}:
+            continue
         details = [path]
         if filesystem:
             details.append(filesystem)
@@ -1255,7 +1373,24 @@ def cache_key(source):
 
 def thumb_max_px(query):
     size = int(query.get("size", ["420"])[0])
-    return 128 if size <= 160 else 420
+    if size <= 160:
+        return 128
+    if size == 256:
+        return 256
+    if size >= 512:
+        return 600
+    return 420
+
+
+def _write_art_file(output, write):
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".art-", delete=False) as temp:
+        staging = Path(temp.name)
+    try:
+        write(staging)
+        staging.replace(output)
+    finally:
+        staging.unlink(missing_ok=True)
+    return output
 
 
 def thumb_from_file(path, key, max_px=420):
@@ -1268,12 +1403,11 @@ def thumb_from_file(path, key, max_px=420):
             with Image.open(path) as image:
                 image.thumbnail((max_px, max_px))
                 rgb = image.convert("RGB")
-                rgb.save(output, "JPEG", quality=80 if max_px <= 160 else 82, optimize=True)
-                return output
+                return _write_art_file(output, lambda dest: rgb.save(
+                    dest, "JPEG", quality=90 if max_px >= 600 else 80 if max_px <= 160 else 82, optimize=True))
         except Exception:
             pass
-    shutil.copyfile(path, output)
-    return output
+    return _write_art_file(output, lambda dest: shutil.copyfile(path, dest))
 
 
 def thumb_from_bytes(data, key, max_px=420):
@@ -1286,12 +1420,12 @@ def thumb_from_bytes(data, key, max_px=420):
 
             with Image.open(BytesIO(data)) as image:
                 image.thumbnail((max_px, max_px))
-                image.convert("RGB").save(output, "JPEG", quality=80 if max_px <= 160 else 82, optimize=True)
-                return output
+                rgb = image.convert("RGB")
+                return _write_art_file(output, lambda dest: rgb.save(
+                    dest, "JPEG", quality=90 if max_px >= 600 else 80 if max_px <= 160 else 82, optimize=True))
         except Exception:
             pass
-    output.write_bytes(data)
-    return output
+    return _write_art_file(output, lambda dest: dest.write_bytes(data))
 
 
 def cached_thumb_from_key(key, max_px=420):
@@ -1317,7 +1451,7 @@ def embedded_thumb_from_track(uri, max_px, preferred_key=None):
             if preferred_key:
                 preferred_output = ART_CACHE_DIR / (preferred_key + f"_{max_px}.jpg")
                 if not preferred_output.exists():
-                    shutil.copyfile(cached, preferred_output)
+                    _write_art_file(preferred_output, lambda dest: shutil.copyfile(cached, dest))
                 return preferred_output
             return cached
         embedded = art_resolver.embedded_art_bytes(path)
@@ -1328,7 +1462,7 @@ def embedded_thumb_from_track(uri, max_px, preferred_key=None):
             return thumb_from_bytes(data, key, max_px)
     try:
         data, _metadata = mpd.binary("readpicture " + mpd_quote(uri) + " 0")
-        return thumb_from_bytes(data, cache_key("embedded-mpd:" + uri), max_px)
+        return thumb_from_bytes(data, preferred_key or cache_key("embedded-mpd:" + uri), max_px)
     except ApiError:
         return None
 
@@ -1371,10 +1505,10 @@ def virtual_renderer_cover(renderer, max_px=420):
     return output
 
 
-def virtual_cover_file(album_title, artist, max_px):
+def virtual_cover_file(album_title, artist, max_px, preferred_key=""):
     title = album_title or "Unknown Album"
     subtitle = artist or "Unknown Artist"
-    key = cache_key(f"virtual:{title}:{subtitle}:{max_px}")
+    key = preferred_key or cache_key(f"virtual:{title}:{subtitle}:{max_px}")
     output = ART_CACHE_DIR / (key + f"_{max_px}.svg")
     if output.exists():
         return output
@@ -1401,8 +1535,7 @@ def virtual_cover_file(album_title, artist, max_px):
   <text x="48" y="354" font-family="Arial, sans-serif" font-size="22" fill="#333">{artist_text}</text>
   <text x="48" y="84" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="rgba(255,255,255,.74)">PiTunes STEREO</text>
 </svg>"""
-    output.write_text(svg, encoding="utf-8")
-    return output
+    return _write_art_file(output, lambda dest: dest.write_text(svg, encoding="utf-8"))
 
 
 def get_radio_icon_file(query):
@@ -1411,15 +1544,18 @@ def get_radio_icon_file(query):
     url = first_value(query.get("url"))
     station_id = first_value(query.get("stationId"))
     title = first_value(query.get("title")) or "Radio"
+    wait = first_value(query.get("wait")) == "1"
     if not url and station_id:
         station = lib_userdata.get_radio_station(station_id)
         if station:
             url = str(station.get("artUrl") or station.get("favicon") or "").strip()
             title = str(station.get("name") or title)
     if url and url.startswith(("http://", "https://")):
-        cached = radio_icons.resolve_cached_file(url)
+        cached = radio_icons.resolve_cached_file(url, wait=wait)
         if cached:
             return cached
+    if wait:
+        return None
     return virtual_radio_cover(title)
 
 
@@ -1436,7 +1572,72 @@ def virtual_radio_cover(title, max_px=420):
     return output
 
 
-def get_art_file(query):
+def _cached_album_art(key, size):
+    for name in (f"{key}_{size}.jpg", f"{key}-{size}.jpg", f"{key}-{size}.png", f"{key}_{size}.svg"):
+        path = ART_CACHE_DIR / name
+        if path.is_file():
+            return path
+    return None
+
+
+_art_warm_lock = threading.Lock()
+_art_warm_running = False
+_art_warmed_revision = None
+_art_warm_next = 0.0
+
+
+def _warm_album_art(revision=None):
+    global _art_warm_running, _art_warmed_revision
+    complete = False
+    try:
+        db = get_connection()
+        if revision is None:
+            revision = lib_queries.library_art_revision(db)
+        if _art_warmed_revision == revision:
+            return
+        last = 0
+        consecutive_misses = 0
+        while lib_queries.library_art_revision(db) == revision:
+            if shutil.disk_usage(ART_CACHE_DIR).free < 256 * 1024 * 1024:
+                break
+            rows = db.execute("SELECT id FROM albums WHERE id > ? ORDER BY id LIMIT 32", (last,)).fetchall()
+            if not rows:
+                complete = True
+                break
+            for row in rows:
+                last = row["id"]
+                try:
+                    result = get_art_file({"album_id": [str(last)], "size": ["600"], "rev": [revision]}, warming=True)
+                    consecutive_misses = (consecutive_misses + 1) if result is None else 0
+                    if consecutive_misses >= 8:
+                        return
+                except (ApiError, OSError):
+                    return
+                time.sleep(0.02)
+    except (OSError, sqlite3.Error):
+        pass
+    finally:
+        with _art_warm_lock:
+            if complete:
+                _art_warmed_revision = revision
+            _art_warm_running = False
+
+
+def _schedule_album_art_warm():
+    global _art_warm_running, _art_warm_next
+    now = time.monotonic()
+    with _art_warm_lock:
+        if _art_warm_running or now < _art_warm_next:
+            return
+        _art_warm_running = True
+        _art_warm_next = now + 30
+        try:
+            threading.Thread(target=_warm_album_art, daemon=True, name="album-art-cache").start()
+        except RuntimeError:
+            _art_warm_running = False
+
+
+def get_art_file(query, *, warming=False):
     max_px = thumb_max_px(query)
     renderer = first_value(query.get("renderer"))
     if renderer in ("airplay", "bluetooth"):
@@ -1447,26 +1648,42 @@ def get_art_file(query):
     album_title = album or ""
     album_artist = ""
     album_cache_key = ""
+    remote_art = False
+    folder_art_path = None
 
     if album_id and str(album_id).isdigit():
         revision = query.get("rev", [""])[0] or "current"
         album_cache_key = cache_key(f"album-art:{album_id}:rev:{revision}")
-        cached = cached_thumb_from_key(album_cache_key, max_px)
+        cached = _cached_album_art(album_cache_key, max_px)
         if cached:
             return cached
+        if first_value(query.get("cached")) == "1":
+            return None
         item = lib_queries.album_by_id(int(album_id))
         if item:
             album_title = item.get("title", "") or album_title
             album_artist = item.get("albumArtist") or item.get("artist") or ""
         art_source = lib_queries.album_art_source(int(album_id))
+        if art_source and str(art_source).startswith("navidrome:") and lib_navidrome:
+            remote_art = True
+            cover_id = str(art_source)[len("navidrome:"):].strip()
+            fetched = lib_navidrome.fetch_cover_art(cover_id, size=max_px)
+            if fetched:
+                raw_bytes, _ = fetched
+                return thumb_from_bytes(raw_bytes, album_cache_key, max_px)
+            if warming:
+                return None
         if art_source:
-            art_path = Path(art_source)
-            if art_path.is_absolute() and art_path.is_file():
-                return thumb_from_file(art_path, cache_key(f"folder-art:{art_path}"), max_px)
-            uri = art_source
-        else:
+            candidate = Path(art_source)
+            if candidate.is_absolute() and candidate.is_file():
+                folder_art_path = candidate
+            else:
+                uri = art_source
+        if not uri:
             uri = lib_queries.album_first_track_path(int(album_id)) or uri
 
+    if first_value(query.get("cached")) == "1":
+        return None
     if album and not uri:
         if use_library():
             item = lib_queries.album_by_title(album)
@@ -1474,22 +1691,25 @@ def get_art_file(query):
                 album_title = item.get("title", "") or album
                 album_artist = item.get("albumArtist") or item.get("artist") or ""
                 uri = lib_queries.album_first_track_path(int(item["id"]))
-        uri = find_album_first_file(album)
+        if not uri:
+            uri = find_album_first_file(album)
 
+    embedded = embedded_thumb_from_track(uri, max_px, preferred_key=album_cache_key or None)
+    if embedded:
+        return embedded
+    if folder_art_path and folder_art_path.is_file():
+        return thumb_from_file(folder_art_path, album_cache_key or cache_key(f"folder-art:{folder_art_path}"), max_px)
     if uri:
         try:
             track_path = safe_music_path(uri)
             folder_art = art_resolver.resolve_album_art_file(track_path, music_root(), prefer_folder=True)
             if folder_art and folder_art.is_file():
-                return thumb_from_file(folder_art, cache_key(f"folder-art:{folder_art}"), max_px)
+                return thumb_from_file(folder_art, album_cache_key or cache_key(f"folder-art:{folder_art}"), max_px)
         except ApiError:
             pass
-    embedded = embedded_thumb_from_track(uri, max_px, preferred_key=album_cache_key or None)
-    if embedded:
-        return embedded
     if not album_title and uri:
         album_title = Path(uri).parent.name or Path(uri).stem
-    return virtual_cover_file(album_title, album_artist, max_px)
+    return virtual_cover_file(album_title, album_artist, max_px, "" if remote_art else album_cache_key)
 
 
 def rebuild_art_cache():
@@ -1507,7 +1727,14 @@ def rebuild_art_cache():
 
 
 def post_json(handler):
-    length = int(handler.headers.get("Content-Length", "0"))
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        raise ApiError(400, "Invalid Content-Length") from exc
+    if length < 0:
+        raise ApiError(400, "Invalid Content-Length")
+    if length > 2 * 1024 * 1024:
+        raise ApiError(413, "JSON request exceeds 2 MiB")
     if length == 0:
         return {}
     raw = handler.rfile.read(length)
@@ -1634,6 +1861,7 @@ def play_queue(body):
             entry_id=str(body.get("entryId") or body.get("albumId") or body.get("album") or ""),
             continuous=bool(continuous),
             listen_port=LISTEN_PORT,
+            browse_context=body["browseContext"] if isinstance(body.get("browseContext"), dict) else None,
         )
         return api_status()
 
@@ -1705,6 +1933,7 @@ def play_track(body):
                 "albumId": album_id,
                 "entryId": str(body.get("entryId") or album_id or album or ""),
                 "continuous": body.get("continuous", True),
+                "browseContext": body.get("browseContext"),
             })
         album_name = resolve_album_title(album)
         mpd.command("clear")
@@ -1825,12 +2054,17 @@ def compat_player_post(path, body):
                 "queue": body.get("queue") or [],
                 "entryId": body.get("entryId"),
                 "continuous": body.get("continuous", True),
+                "browseContext": body.get("browseContext"),
             })
-        mpd.command("pause 0")
+        state = mpd.single_map("status")
+        if state.get("state") == "stop":
+            if state.get("playlistlength", "0") == "0":
+                raise ApiError(409, "The playback queue is empty. Choose a song or album to play.")
+            mpd.command("play")
+        elif state.get("state") == "pause":
+            mpd.command("pause 0")
         return compat_player_state()
     if path == "/api/player/pause":
-        if clear_continuous_playback:
-            clear_continuous_playback()
         mpd.command("pause 1")
         return compat_player_state()
     if path == "/api/player/stop":
@@ -1840,14 +2074,15 @@ def compat_player_post(path, body):
         mpd.command("stop")
         return compat_player_state()
     if path == "/api/player/previous":
-        if clear_continuous_playback:
-            clear_continuous_playback()
         mpd.command("previous")
         return compat_player_state()
     if path == "/api/player/next":
-        if clear_continuous_playback:
-            clear_continuous_playback()
-        mpd.command("next")
+        if _is_radio_stream_uri(mpd.single_map("currentsong").get("file", "")):
+            raise ApiError(409, "Live radio does not have a next song.")
+        if next_track_or_album:
+            next_track_or_album(listen_port=LISTEN_PORT)
+        else:
+            mpd.command("next")
         return compat_player_state()
     if path == "/api/player/options":
         commands = mode_commands(body)
@@ -1980,6 +2215,46 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    def proxy_navidrome_stream(self, query):
+        if not lib_navidrome:
+            raise ApiError(503, "Navidrome support is unavailable.")
+        song_id = first_value(query.get("id"))
+        if not song_id:
+            raise ApiError(400, "id is required")
+        try:
+            upstream_url = lib_navidrome.build_stream_url(song_id)
+        except lib_navidrome.NavidromeError as exc:
+            raise ApiError(exc.status, exc.message) from exc
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError, URLError
+
+        headers = {"User-Agent": "PiTunes/1.0"}
+        range_hdr = self.headers.get("Range")
+        if range_hdr:
+            headers["Range"] = range_hdr
+        req = Request(upstream_url, headers=headers)
+        try:
+            with urlopen(req, timeout=20) as resp:
+                self.send_response(resp.status)
+                for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                    val = resp.headers.get(h)
+                    if val:
+                        self.send_header(h, val)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                while True:
+                    chunk = resp.read1(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except HTTPError as exc:
+            raise ApiError(exc.code, f"Navidrome stream error (HTTP {exc.code})") from exc
+        except URLError as exc:
+            raise ApiError(502, f"Navidrome stream unreachable: {exc.reason}") from exc
+        except BrokenPipeError:
+            pass
+
     def do_GET(self):
         try:
             parsed = urlparse(self.path)
@@ -2000,20 +2275,28 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/library/tracks":
                 offset = int(query.get("offset", [0])[0])
                 limit = int(query.get("limit", [10000])[0])
-                self.send_json(lib_queries.list_all_tracks(offset, limit) if use_library() else {"tracks": [], "total": 0})
+                self.send_json(
+                    lib_queries.list_all_tracks(offset, limit, first_value(query.get("sort")))
+                    if use_library()
+                    else {"tracks": [], "total": 0}
+                )
             elif parsed.path == "/api/library/favourites":
                 self.send_json(compat_favourites())
             elif parsed.path == "/api/library/starred/tracks":
-                self.send_json(compat_starred_tracks())
+                self.send_json(compat_starred_tracks(query))
             elif parsed.path == "/api/library/radio":
                 self.send_json(compat_radio(query))
             elif parsed.path == "/api/library/radio/search":
                 self.send_json(compat_radio_search(query))
             elif parsed.path == "/api/library/radio/icon":
                 icon_path = get_radio_icon_file(query)
+                if icon_path is None:
+                    raise ApiError(404, "Station logo unavailable")
                 self.send_file(icon_path, cache_control="max-age=86400")
             elif parsed.path == "/api/library/playlists":
                 self.send_json(compat_playlists())
+            elif parsed.path == "/api/library/smart-playlists":
+                self.send_json({"smartPlaylists": lib_userdata.list_smart_playlists()})
             elif parsed.path.startswith("/api/library/playlists/") and parsed.path.endswith("/tracks"):
                 playlist_id = parsed.path[len("/api/library/playlists/") : -len("/tracks")]
                 self.send_json(compat_playlist_tracks(unquote(playlist_id)))
@@ -2044,10 +2327,60 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"networks": []})
             elif parsed.path == "/api/storage/network/status":
                 self.send_json(network_storage_status() if network_storage_status else {"configured": False, "mounted": False})
+            elif parsed.path == "/api/sources":
+                if lib_cloud_sources:
+                    self.send_json(lib_cloud_sources.list_sources(str(music_root())))
+                else:
+                    self.send_json({"ok": True, "rcloneAvailable": False, "mountSupported": False, "localBrowserAuth": False, "sources": []})
+            elif parsed.path == "/api/sources/remote-contents":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS source browsing is unavailable.")
+                try:
+                    self.send_json(lib_cloud_sources.list_remote_contents(
+                        first_value(query.get("id")),
+                        first_value(query.get("path")),
+                    ))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/oauth/status":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud authorization is unavailable.")
+                try:
+                    self.send_json(lib_cloud_sources.oauth_status(first_value(query.get("id"))))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/oauth/callback":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud authorization is unavailable.")
+                try:
+                    lib_cloud_sources.finish_oauth_callback(query)
+                    body_html = b"<!doctype html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:24px'><h2>Cloud account connected</h2><p>You can close this tab and return to PiTunes to choose your music folder.</p></body></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body_html)))
+                    self.end_headers()
+                    self.wfile.write(body_html)
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
             elif parsed.path == "/api/services":
                 self.send_json(compat_services())
             elif parsed.path == "/api/audio/devices":
                 self.send_json(compat_audio_devices())
+            elif parsed.path == "/api/audio/equalizer":
+                if get_equalizer_payload:
+                    self.send_json(get_equalizer_payload())
+                else:
+                    self.send_json({
+                        "ok": True,
+                        "supported": False,
+                        "platform": "appliance",
+                        "enabled": False,
+                        "preamp": 0.0,
+                        "bands": [0.0] * 10,
+                        "presetId": "flat",
+                        "custom": [],
+                        "message": "Real-time equalizer requires libasound2-plugin-equal; output stays bit-direct.",
+                    })
             elif parsed.path == "/api/filesystem/roots":
                 self.send_json(filesystem_roots())
             elif parsed.path == "/api/filesystem/browse":
@@ -2063,14 +2396,35 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/settings":
                 self.send_json(compat_settings())
             elif parsed.path == "/api/art":
+                if (
+                    first_value(query.get("warm")) == "1"
+                    and first_value(query.get("cached")) != "1"
+                    and str(first_value(query.get("album_id"))).isdigit()
+                    and thumb_max_px(query) == 600
+                ):
+                    _schedule_album_art_warm()
                 art_path = get_art_file(query)
+                if art_path is None:
+                    raise ApiError(404, "Artwork is not cached")
                 renderer = first_value(query.get("renderer"))
                 cache_control = "no-cache, must-revalidate" if renderer in ("airplay", "bluetooth") else "max-age=86400"
                 self.send_file(art_path, cache_control=cache_control)
+            elif parsed.path == "/api/navidrome/status":
+                self.send_json(lib_navidrome.get_status() if lib_navidrome else {"ok": False, "configured": False})
+            elif parsed.path == "/api/navidrome/stream":
+                self.proxy_navidrome_stream(query)
             elif parsed.path == "/api/stream":
-                self.send_media_file(audio_stream_file(query))
+                file_param = first_value(query.get("file"))
+                if file_param.startswith("navidrome:"):
+                    self.proxy_navidrome_stream({"id": [file_param[len("navidrome:"):]]})
+                else:
+                    self.send_media_file(audio_stream_file(query))
             elif parsed.path == "/api/download":
-                self.send_media_file(audio_stream_file(query), download=True)
+                file_param = first_value(query.get("file"))
+                if file_param.startswith("navidrome:"):
+                    self.proxy_navidrome_stream({"id": [file_param[len("navidrome:"):]]})
+                else:
+                    self.send_media_file(audio_stream_file(query), download=True)
             elif parsed.path == "/api/health":
                 self.send_json({"ok": True, "time": int(time.time()), "library": use_library()})
             else:
@@ -2095,6 +2449,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(post_favourites(post_json(self)))
             elif parsed.path == "/api/library/playlists":
                 self.send_json(post_create_playlist(post_json(self)))
+            elif parsed.path == "/api/library/smart-playlists/import":
+                try:
+                    self.send_json(lib_userdata.import_browser_data(post_json(self)))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from exc
             elif parsed.path == "/api/library/playlists/tracks":
                 self.send_json(post_playlist_add_track(post_json(self)))
             elif parsed.path == "/api/library/radio/stations":
@@ -2119,6 +2478,88 @@ class Handler(BaseHTTPRequestHandler):
                 if not hotspot_stop:
                     raise ApiError(503, "Hotspot not available on this host")
                 self.send_json(hotspot_stop())
+            elif parsed.path == "/api/navidrome/connect":
+                if not lib_navidrome:
+                    raise ApiError(503, "Navidrome support is unavailable.")
+                body = post_json(self)
+                try:
+                    self.send_json(
+                        lib_navidrome.connect_server(
+                            first_value(body.get("url")),
+                            first_value(body.get("username")),
+                            str(body.get("password") or ""),
+                            body.get("sourceMode"),
+                        )
+                    )
+                except lib_navidrome.NavidromeError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/navidrome/disconnect":
+                if not lib_navidrome:
+                    raise ApiError(503, "Navidrome support is unavailable.")
+                self.send_json(lib_navidrome.disconnect_server())
+            elif parsed.path == "/api/navidrome/sync":
+                if not lib_navidrome:
+                    raise ApiError(503, "Navidrome support is unavailable.")
+                try:
+                    self.send_json(lib_navidrome.start_sync())
+                except lib_navidrome.NavidromeError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/navidrome/source":
+                if not lib_navidrome:
+                    raise ApiError(503, "Navidrome support is unavailable.")
+                body = post_json(self)
+                self.send_json(lib_navidrome.set_source_mode(first_value(body.get("sourceMode") or body.get("source") or "all")))
+            elif parsed.path == "/api/sources/nas":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS sources are unavailable.")
+                try:
+                    self.send_json(lib_cloud_sources.connect_smb_nas(post_json(self)))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/oauth/start":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS sources are unavailable.")
+                host_header = self.headers.get("Host") or f"127.0.0.1:{LISTEN_PORT}"
+                origin = f"http://{host_header}"
+                try:
+                    self.send_json(lib_cloud_sources.start_oauth(post_json(self), host_origin=origin))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/oauth/cancel":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS sources are unavailable.")
+                try:
+                    self.send_json(lib_cloud_sources.cancel_oauth(str(post_json(self).get("id") or "")))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/activate":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS sources are unavailable.")
+                def _activate_cloud_dir(target_dir: Path) -> None:
+                    cur = load_settings()
+                    cur.update({"storage_source": "cloud", "music_directory": str(target_dir)})
+                    write_settings(cur)
+                    start_scan(target_dir, prefer_folder=False, reset_library=True, force_restart=True)
+                try:
+                    self.send_json(lib_cloud_sources.activate_source(post_json(self), on_ready=_activate_cloud_dir))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
+            elif parsed.path == "/api/sources/remove":
+                if not lib_cloud_sources:
+                    raise ApiError(503, "Cloud and NAS sources are unavailable.")
+                def _restore_local_dir() -> None:
+                    cur = load_settings()
+                    cur.update({"storage_source": "local", "music_directory": str(MUSIC_DIR)})
+                    write_settings(cur)
+                    start_scan(MUSIC_DIR, prefer_folder=False, reset_library=True, force_restart=True)
+                try:
+                    self.send_json(lib_cloud_sources.remove_source(
+                        post_json(self),
+                        active_music_dir=str(music_root()),
+                        on_restore_local=_restore_local_dir,
+                    ))
+                except lib_cloud_sources.CloudSourceError as exc:
+                    raise ApiError(exc.status, exc.message) from exc
             elif parsed.path == "/api/storage/network/configure":
                 if not network_storage_configure:
                     raise ApiError(503, "Network storage is not available on this host")
@@ -2138,6 +2579,36 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(result)
             elif parsed.path == "/api/services/control":
                 self.send_json(control_service(post_json(self)))
+            elif parsed.path in ("/api/audio/mixer", "/api/audio/test"):
+                handler = apply_pc_mixer if parsed.path == "/api/audio/mixer" else test_pc_audio
+                if handler is None:
+                    raise ApiError(404, "PC audio controls unavailable.")
+                if handler is test_pc_audio and mpd.single_map("status").get("state") != "stop":
+                    raise ApiError(409, "Stop music playback before testing the selected device.")
+                try:
+                    self.send_json(handler(post_json(self)))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from exc
+                except RuntimeError as exc:
+                    raise ApiError(409, str(exc)) from exc
+            elif parsed.path == "/api/audio/equalizer":
+                if update_equalizer:
+                    try:
+                        self.send_json(update_equalizer(post_json(self), mpd))
+                    except ValueError as exc:
+                        raise ApiError(400, str(exc)) from exc
+                else:
+                    self.send_json({
+                        "ok": True,
+                        "supported": False,
+                        "platform": "appliance",
+                        "enabled": False,
+                        "preamp": 0.0,
+                        "bands": [0.0] * 10,
+                        "presetId": "flat",
+                        "custom": [],
+                        "message": "Real-time equalizer requires libasound2-plugin-equal; output stays bit-direct.",
+                    })
             elif parsed.path == "/api/audio/output":
                 if not apply_audio_output:
                     self.send_json({"ok": True, "message": "Audio output API unavailable."})
@@ -2146,7 +2617,7 @@ class Handler(BaseHTTPRequestHandler):
                         body = post_json(self)
                         settings = load_settings()
                         result = apply_audio_output(settings, body)
-                        for key in ("audio_output", "dac_hat", "alsa_device", "mixer"):
+                        for key in ("audio_output", "dac_hat", "alsa_device", "mixer", "mixer_control"):
                             if key in body:
                                 settings[key] = body[key]
                         if "output" in body:
@@ -2156,6 +2627,8 @@ class Handler(BaseHTTPRequestHandler):
                         if "alsa" in body:
                             settings["alsa_device"] = body["alsa"]
                         write_settings(settings)
+                        if apply_startup_equalizer:
+                            apply_startup_equalizer(mpd)
                         self.send_json(result)
                     except ValueError as exc:
                         raise ApiError(400, str(exc)) from exc
@@ -2207,6 +2680,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    started = time.monotonic()
     ensure_dirs()
     init_db()
     mark_interrupted_scans()
@@ -2214,13 +2688,31 @@ def main():
     if "storage_source" not in settings:
         settings["storage_source"] = "local"
         write_settings(settings)
-    root = music_root()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     print(f"PiTunes API listening on http://{LISTEN_HOST}:{LISTEN_PORT}", flush=True)
-    if music_found(root):
-        start_scan(root)
+    print(f"PiTunes API ready ms: {int((time.monotonic() - started) * 1000)}", flush=True)
+
+    def discover_music():
+        discovery = time.monotonic()
+        if lib_cloud_sources:
+            lib_cloud_sources.restore_active_mounts(str(music_root()))
+        root = music_root()
+        if music_found(root) and root == music_root():
+            start_scan(root)
+        if lib_navidrome:
+            try:
+                cfg = lib_navidrome.load_config()
+                if cfg.get("url") and cfg.get("username") and cfg.get("password"):
+                    lib_navidrome.start_sync()
+            except Exception:
+                pass
+        print(f"PiTunes startup source discovery ms: {int((time.monotonic() - discovery) * 1000)}", flush=True)
+
+    threading.Thread(target=discover_music, name="startup-source-discovery", daemon=True).start()
+    if apply_startup_equalizer:
+        threading.Thread(target=apply_startup_equalizer, args=(mpd,), name="startup-equalizer", daemon=True).start()
     lib_userdata.enrich_radio_favicons_background()
     if start_mpd_idle_watcher:
         start_mpd_idle_watcher(LISTEN_PORT)

@@ -7,12 +7,16 @@ SETTINGS="/etc/pitunes/settings.json"
 NAS_CONFIG="/etc/pitunes/network-storage.json"
 MPD_UID="$(id -u mpd 2>/dev/null || echo 0)"
 AUDIO_GID="$(getent group audio 2>/dev/null | cut -d: -f3 || echo 0)"
+exec 9>/run/lock/pitunes-music.lock
+flock -w 20 9
 if ! mountpoint -q "${MOUNTPOINT}"; then
   install -d -m 0775 -o mpd -g audio "${MOUNTPOINT}"
 fi
 install -d -m 0775 -o mpd -g audio "${INTERNAL_MUSIC}"
 
 notify_scan() {
+  # This asks MPD to update in the background; it does not wait for indexing.
+  mpc -h 127.0.0.1 update >/dev/null 2>&1 || true
   curl -fsS -X POST http://127.0.0.1:8080/api/library/rescan >/dev/null 2>&1 || true
 }
 
@@ -70,7 +74,15 @@ print("LOCAL_DEVICE="+shlex.quote(str(c.get("local_device", ""))))
 eval "${SETTINGS_EXPORT:-SOURCE=local}"
 
 if mountpoint -q "${MOUNTPOINT}"; then
-  umount "${MOUNTPOINT}" 2>/dev/null || true
+  if [ "${1:-}" = --refresh ]; then
+    # A udev add/change on an unrelated partition must not interrupt playback.
+    exit 0
+  fi
+  umount "${MOUNTPOINT}"
+fi
+
+if [ "${1:-}" = --refresh ] && [ "${SOURCE}" != local ]; then
+  exit 0
 fi
 
 if [ "${SOURCE}" = "network" ]; then
@@ -123,13 +135,35 @@ if [ "${SOURCE}" = "internal" ]; then
   exit 0
 fi
 
+# The same boot partition may appear under different /dev aliases. Match
+# kernel device numbers before mounting or searching candidate USB volumes.
+boot_devices="$(
+  for path in / /boot /boot/efi /boot/firmware; do
+    findmnt -rn -M "${path}" -o MAJ:MIN || true
+  done
+)"
 while IFS= read -r DEVICE; do
   [ -n "${DEVICE}" ] || continue
   if mountpoint -q "${MOUNTPOINT}"; then
     umount "${MOUNTPOINT}" 2>/dev/null || true
   fi
+  if findmnt -rn -S "${DEVICE}" -o TARGET | grep -qxE '/|/boot|/boot/efi|/boot/firmware'; then
+    continue
+  fi
+  device_number="$(lsblk -dno MAJ:MIN "${DEVICE}" 2>/dev/null || true)"
+  if [[ -n "${device_number}" ]] && grep -Fxq "${device_number}" <<<"${boot_devices}"; then
+    continue
+  fi
+  case "$(lsblk -dno LABEL "${DEVICE}" 2>/dev/null || true)" in
+    PITUNES_OS|PITUNES_EFI) continue ;;
+  esac
   echo "Trying local music device ${DEVICE}..."
   if mount_device "${DEVICE}"; then
+    # Guard against device-name or label changes during early USB enumeration.
+    if [ -f "${MOUNTPOINT}/etc/pitunes-pc-image" ] && [ -d "${MOUNTPOINT}/opt/pitunes" ]; then
+      umount "${MOUNTPOINT}"
+      continue
+    fi
     if music_found; then
       echo "Using local music device ${DEVICE}."
       notify_scan

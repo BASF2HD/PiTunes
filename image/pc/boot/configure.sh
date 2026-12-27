@@ -13,8 +13,60 @@ mountpoint -q /boot/efi
 install -D -m 0755 "${here}/start-display.sh" /usr/local/libexec/pitunes-pc/start-display
 install -D -m 0755 "${here}/display-report.sh" /usr/local/libexec/pitunes-pc/display-report
 install -D -m 0644 "${here}/lightdm.conf" /etc/systemd/system/lightdm.service.d/pitunes-pc.conf
+install -d /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/pitunes-pc.conf <<'EOF'
+[Unit]
+ConditionKernelCommandLine=!pitunes.install=1
+EOF
+install -d /etc/modprobe.d
+printf 'blacklist pcspkr\n' >/etc/modprobe.d/pitunes-no-pcspkr.conf
 install -D -m 0644 "${here}/display-report.service" /etc/systemd/system/pitunes-pc-display-report.service
 install -D -m 0644 "${here}/mount-music.service" /etc/systemd/system/pitunes-mount.service
+install -D -m 0755 "${here}/hardware-report.py" /usr/local/libexec/pitunes-pc/hardware-report
+install -D -m 0755 "${here}/install-to-disk.py" /usr/local/libexec/pitunes-pc/install-to-disk
+install -D -m 0644 "${here}/install-to-disk.service" /etc/systemd/system/pitunes-pc-installer.service
+install -D -m 0644 "${here}/hardware-report.service" /etc/systemd/system/pitunes-pc-hardware-report.service
+install -D -m 0644 "${here}/hardware-report.timer" /etc/systemd/system/pitunes-pc-hardware-report.timer
+install -D -m 0644 "${here}/b43-firmware.service" /etc/systemd/system/pitunes-b43-firmware.service
+install -D -m 0644 "${here}/pc-audio.service" /etc/systemd/system/pitunes-pc-audio.service
+install -D -m 0644 "${here}/cpufreq-tune.service" /etc/systemd/system/pitunes-pc-cpufreq.service
+systemctl enable pitunes-pc-hardware-report.timer pitunes-b43-firmware.service pitunes-pc-audio.service pitunes-pc-installer.service pitunes-pc-cpufreq.service
+install -d /etc/modules-load.d
+cat >/etc/modules-load.d/pitunes-input.conf <<'EOF'
+evdev
+psmouse
+usbhid
+hid_generic
+EOF
+if [[ "$(cat /etc/pitunes-pc-image)" = i386 ]]; then
+  printf 'snd_hda_intel\n' >/etc/modules-load.d/pitunes-hda.conf
+  install -D -m 0644 "${here}/bcm4312-wl.service" /etc/systemd/system/pitunes-bcm4312-wl.service
+  install -D -m 0644 "${here}/bcm4312-import.service" /etc/systemd/system/pitunes-bcm4312-import.service
+  systemctl enable pitunes-bcm4312-wl.service
+  install -d /etc/X11/xorg.conf.d
+  cat > /etc/X11/xorg.conf.d/20-pitunes-intel.conf <<'EOF'
+Section "OutputClass"
+    Identifier "PiTunes Intel Graphics"
+    MatchDriver "i915"
+    Driver "intel"
+    Option "DRI" "3"
+    Option "SwapbuffersWait" "true"
+    Option "TearFree" "false"
+EndSection
+EOF
+fi
+
+install -d /etc/X11/xorg.conf.d
+cat > /etc/X11/xorg.conf.d/90-pitunes-touchpad.conf <<'EOF'
+Section "InputClass"
+    Identifier "PiTunes touchpad tap to click"
+    MatchIsTouchpad "on"
+    MatchDriver "libinput"
+    Option "Tapping" "on"
+    Option "TappingDrag" "on"
+    Option "DisableWhileTyping" "false"
+EndSection
+EOF
 
 # NAS access is a client operation. Receiving audio and sharing files are opt-in.
 systemctl disable pitunes-samba-late.timer nmbd.service smbd.service pitunes-hotspot.service \
@@ -57,7 +109,12 @@ grub-install --target="${efi_target}" --efi-directory=/boot/efi --removable --no
 cat > /boot/grub/custom.cfg <<EOF
 menuentry 'PiTunes (compatible graphics)' {
     search --no-floppy --fs-uuid --set=root ${uuid}
-    linux /vmlinuz root=UUID=${uuid} ro quiet net.ifnames=0 nomodeset pitunes.safe-graphics=1
+    linux /vmlinuz root=UUID=${uuid} ro quiet net.ifnames=0 nomodeset pitunes.safe-graphics=1 i8042.nomux=1 i8042.reset=1
+    initrd /initrd.img
+}
+menuentry 'PiTunes (install to internal disk)' {
+    search --no-floppy --fs-uuid --set=root ${uuid}
+    linux /vmlinuz root=UUID=${uuid} ro quiet loglevel=3 net.ifnames=0 pitunes.install=1
     initrd /initrd.img
 }
 EOF

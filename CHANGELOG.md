@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.6] - 2026-12-27
+
+- Rank exact and prefix library matches first and restore the original Cover Flow on search dismissal.
+- Add quick play and save controls to radio search and show stream and current broadcast details in the caption.
+- Retain saved station logos and make floating song actions opaque.
+- Add Navidrome integration (Subsonic API connect/disconnect/sync, source mode switching between All/Local/Navidrome, cover art proxy, raw audio stream proxy, and favourites/playlists/radio sync).
+- Add real-time 10-band graphic Equalizer across both browser playback (Web Audio API peaking filters with unity bypass) and Linux MPD/ALSA appliances (`libasound2-plugin-equal` + `caps Eq10X2` dual MPD output), with 7 built-in presets, custom preset save/delete, and quick inline On/Off toggle inside the Settings menu.
+- Add read-only Cloud & NAS direct streaming (`Settings → Sources`) for Google Drive (`drive.readonly`), OneDrive (`Files.Read offline_access`), and NAS (SMB) powered by `rclone` + `fuse3` with interactive folder browsing.
+- Redesign Settings into a compact direct 1-click menu (`Font`, `Library`, `Navidrome`, `Sources`, `Audio`, `Equalizer`, `Network`, `System`) opening clean focused modals, and default playback volume to 100%.
+- Port PC/appliance hardware improvements: HDA/ALC272 card-ID audio detection and mixer port controls, Wi-Fi PCI/rfkill/b43 diagnostics, hardened PC input stack (`evdev` + touchpad), Broadcom BCM4312 offline boot import fix, CPU frequency boost tuning, internal-disk installer, and available-RAM reporting fix.
+
 ## [1.4.5] - 2026-12-03
 
 - Ported validated Apple iTunes 10.7 Cover Flow engine (`coverflow-engine.js` + `renderer.js`): exact dual-rate exponential animation (`0.4^(15·dt)` rotation, `0.7^(15·dt)` / `0.4^(15·dt)` spatial glide, 8-sample EMA `dtSmooth`), normalized `±60°` side-cover perspective (`97%` outer front height, `~66.8%` inner height, `~60%` visible side-1 width, `~13.9%` fan-out step, seamless `0 px` reflection), stack-safe outside-in painter order, bright side stacks with gentle extreme-outer-edge fade, and zero-draw idle when settled.

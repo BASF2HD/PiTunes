@@ -20,7 +20,7 @@ case "${ARCH}" in
     EFI_TARGET=x86_64-efi
     EFI_PACKAGE=grub-efi-amd64-bin
     EFI_FILE=BOOTX64.EFI
-    PC_FIRMWARE=(firmware-intel-graphics firmware-intel-misc firmware-intel-sound)
+    PC_FIRMWARE=(firmware-intel-graphics firmware-intel-misc firmware-intel-sound firmware-mediatek)
     ;;
   i386)
     SUITE=bookworm
@@ -28,7 +28,7 @@ case "${ARCH}" in
     EFI_TARGET=i386-efi
     EFI_PACKAGE=grub-efi-ia32-bin
     EFI_FILE=BOOTIA32.EFI
-    PC_FIRMWARE=(firmware-misc-nonfree)
+    PC_FIRMWARE=(firmware-misc-nonfree xserver-xorg-video-intel)
     ;;
   *) echo "Unsupported PC architecture: ${ARCH}" >&2; exit 2 ;;
 esac
@@ -117,11 +117,13 @@ run() {
   chroot "${TARGET}" env DEBIAN_FRONTEND=noninteractive SYSTEMD_OFFLINE=1 "$@"
 }
 run apt-get update
-run apt-get install -y --no-install-recommends "${KERNEL}" initramfs-tools e2fsprogs zstd \
+run apt-get install -y --no-install-recommends "${KERNEL}" initramfs-tools e2fsprogs dosfstools fdisk rsync zstd \
   grub-pc-bin "${EFI_PACKAGE}" grub2-common iproute2 iputils-ping gawk wireless-regdb \
   "${PC_FIRMWARE[@]}" firmware-sof-signed \
   firmware-iwlwifi firmware-atheros firmware-realtek firmware-brcm80211 firmware-amd-graphics \
-  xserver-xorg-video-fbdev xserver-xorg-video-vesa
+  firmware-libertas firmware-ti-connectivity firmware-zd1211 \
+  xserver-xorg-input-libinput xserver-xorg-input-evdev xserver-xorg-legacy \
+  xserver-xorg-video-fbdev xserver-xorg-video-vesa pciutils usbutils
 
 SOURCE="${TARGET}/tmp/pitunes-src"
 mkdir "${SOURCE}"
@@ -148,7 +150,26 @@ install -d "${BOOT_SOURCE}"
 rsync -a "${ROOT}/image/pc/boot/" "${BOOT_SOURCE}/"
 run bash /tmp/pitunes-pc-boot/configure.sh "${LOOP}" "${SYSTEM}" "${EFI_TARGET}"
 rm -rf "${BOOT_SOURCE}"
-printf 'PiTunes PC USB\nArchitecture: %s\nSource commit: %s\n' "${ARCH}" "${COMMIT:-unknown}" \
+kernels=("${TARGET}"/boot/vmlinuz-*)
+[ "${#kernels[@]}" = 1 ] && test -s "${kernels[0]}"
+release="${kernels[0]##*/vmlinuz-}"
+for driver in b43 snd_hda_intel snd_hda_codec_realtek; do
+  if ! module=$(run modinfo -k "${release}" -n "${driver}") ||
+     [[ "${module}" != '(builtin)' && ( "${module}" != /* || ! -s "${TARGET}${module}" ) ]]; then
+    printf 'Missing driver %s for kernel %s\n' "${driver}" "${release}" >&2
+    exit 1
+  fi
+done
+if [[ "${ARCH}" = i386 ]]; then
+  test -s "${TARGET}/lib/modules/${release}/modules.alias"
+  test -s "${TARGET}/etc/systemd/system/pitunes-bcm4312-import.service"
+  if run modinfo -k "${release}" -n wl 2>/dev/null; then
+    echo "Unexpected Broadcom STA binary in public i386 image" >&2
+    exit 1
+  fi
+fi
+printf 'PiTunes PC USB\nArchitecture: %s\nSource commit: %s\nKernel: %s\nDrivers: b43, snd_hda_intel, snd_hda_codec_realtek\n' \
+  "${ARCH}" "${COMMIT:-unknown}" "${release}" \
   >"${TARGET}/boot/efi/PITUNES-BUILD.txt"
 
 for unit in nginx.service mpd.service pitunes-api.service lightdm.service NetworkManager.service; do
