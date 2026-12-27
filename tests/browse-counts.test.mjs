@@ -83,9 +83,17 @@ test("grouped full-library songs request the track total rather than counting al
 
 test("favourite song totals count tracks in both display modes", async () => {
   for (const display of ["album", "song"]) {
+    let forcedFavourites = false;
     const { context, state } = fixture(display);
+    context.loadFavourites = async (opts) => { forcedFavourites = Boolean(opts?.force); };
+    context.buildSongBrowseEntries = (tracks) => display === "album"
+      ? [{ id: "grouped-album-1", songCount: tracks.length }]
+      : tracks;
     await context.loadSongBrowse("favourite");
+    assert.equal(forcedFavourites, true);
     assert.equal(state.songBrowseTotal, 2);
+    assert.equal(state.entries.length, display === "album" ? 1 : 2);
+    assert.equal(state.starredTracksCache.length, 2);
   }
 });
 

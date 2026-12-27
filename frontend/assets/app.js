@@ -104,6 +104,16 @@ const SETTINGS_MENU_ICONS = Object.freeze({
   network: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>`,
   system: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>`
 });
+const BROWSE_MENU_ICONS = Object.freeze({
+  artists: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  composers: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+  playlist: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  savedStations: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>`,
+  calendar: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
+  albums: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8v8M12 8v8M16 8l1 8"/></svg>`
+});
 const browserEq = {
   ctx: null,
   source: null,
@@ -891,7 +901,7 @@ function applyStoredBrowsePrefsToState(saved) {
   if (saved.albumBrowseScope === "favourite" || saved.albumBrowseScope === "all") {
     state.albumBrowseScope = saved.albumBrowseScope;
   }
-  if (["title", "year-asc", "year-desc"].includes(saved.albumBrowseSort)) {
+  if (["title", "year-asc", "year-desc", "artist"].includes(saved.albumBrowseSort)) {
     state.albumBrowseSort = saved.albumBrowseSort;
   }
   if (["title", "year-asc", "year-desc"].includes(saved.artistBrowseSort)) {
@@ -903,15 +913,15 @@ function applyStoredBrowsePrefsToState(saved) {
   if (saved.songsDisplayMode === "album" || saved.songsDisplayMode === "song") {
     state.songsDisplayMode = saved.songsDisplayMode;
   }
-  if (["title", "year-asc", "year-desc"].includes(saved.songsBrowseSort)) {
+  if (["", "title", "year-asc", "year-desc"].includes(saved.songsBrowseSort)) {
     state.songsBrowseSort = saved.songsBrowseSort;
-  } else if (["title", "year-asc", "year-desc"].includes(saved.songsFavouriteSort)) {
+  } else if (["", "title", "year-asc", "year-desc"].includes(saved.songsFavouriteSort)) {
     state.songsBrowseSort = saved.songsFavouriteSort;
   }
   if (saved.playlistDisplayMode === "album" || saved.playlistDisplayMode === "song") {
     state.playlistDisplayMode = saved.playlistDisplayMode;
   }
-  if (["title", "year-asc", "year-desc"].includes(saved.playlistBrowseSort)) {
+  if (["", "title", "year-asc", "year-desc"].includes(saved.playlistBrowseSort)) {
     state.playlistBrowseSort = saved.playlistBrowseSort;
   }
   if (typeof saved.albumFilter === "string") state.albumFilter = saved.albumFilter;
@@ -1871,7 +1881,7 @@ async function loadPlaylists() {
 }
 
 async function fetchFavouriteAlbumEntries(limit = PAGE_SIZE) {
-  await loadFavourites();
+  await loadFavourites({ force: true });
   if (!state.favouriteAlbums.size && !state.favouriteTracks.size) {
     return { albums: [], total: 0 };
   }
@@ -2228,7 +2238,7 @@ async function fetchAlbumTracksForDrawer(entry) {
 async function loadAlbumBrowse(scope = state.albumBrowseScope) {
   state.albumBrowseScope = scope === "favourite" ? "favourite" : "all";
   const filter = state.albumBrowseScope === "favourite" ? "favourite" : "";
-  if (state.albumBrowseScope === "favourite") await loadFavourites();
+  if (state.albumBrowseScope === "favourite") await loadFavourites({ force: true });
   await loadAlbums({ resetIndex: true, filter, mode: BROWSE_MODE.ALBUM });
   saveBrowseState();
 }
@@ -2371,11 +2381,25 @@ function compareSongsYearSort(left, right, direction = 1) {
 
 function sortSongsBrowseEntries(entries, sortKey = state.songsBrowseSort) {
   const copy = [...entries];
+  if (sortKey === "") {
+    return copy;
+  }
   if (sortKey === "year-asc") {
     return copy.sort((left, right) => compareSongsYearSort(left, right, 1));
   }
   if (sortKey === "year-desc") {
     return copy.sort((left, right) => compareSongsYearSort(left, right, -1));
+  }
+  if (sortKey === "artist") {
+    return copy.sort((left, right) => {
+      const artistCmp = String(left.artist || left.albumArtist || "").localeCompare(
+        String(right.artist || right.albumArtist || ""),
+        undefined,
+        { sensitivity: "base" }
+      );
+      if (artistCmp !== 0) return artistCmp;
+      return String(left.title || "").localeCompare(String(right.title || ""), undefined, { sensitivity: "base" });
+    });
   }
   return copy.sort((left, right) =>
     String(left.title || "").localeCompare(String(right.title || ""), undefined, { sensitivity: "base" })
@@ -2521,22 +2545,14 @@ async function loadSongBrowse(scope = state.songsBrowseScope) {
   state.drawerTracks = [];
 
   if (favouriteScope) {
-    if (state.songsDisplayMode === "album") {
-      const data = await fetchFavouriteAlbumEntries(1000);
-      state.entries = data.albums;
-      state.total = data.total;
-      const starred = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
-      state.drawerTracks = (starred.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
-      state.songBrowseTotal = state.drawerTracks.length;
-    } else {
-      await loadFavourites();
-      const data = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
-      const tracks = (data.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
-      state.entries = buildSongBrowseEntries(tracks);
-      state.total = state.entries.length;
-      state.drawerTracks = tracks;
-      state.songBrowseTotal = tracks.length;
-    }
+    await loadFavourites({ force: true });
+    const data = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
+    const tracks = (data.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
+    state.starredTracksCache = tracks;
+    state.entries = buildSongBrowseEntries(tracks);
+    state.total = state.entries.length;
+    state.drawerTracks = tracks;
+    state.songBrowseTotal = tracks.length;
   } else if (state.songsDisplayMode === "album") {
     const [data, trackPage] = await Promise.all([
       fetchAlbums(0, "", SONGS_BROWSE_LOAD_LIMIT),
@@ -5885,275 +5901,201 @@ function finalizeBrowseDropdown(dropdown, title, countText = "") {
   dropdown.appendChild(scrollContent);
 }
 
-function renderTrackDisplayModeOptions(mode, action) {
+function renderBrowseCheckItem({ action, value = "", label, checked = false }) {
   return `
-    <button class="browse-dropdown-item browse-dropdown-display-mode" data-action="${action}" data-value="album">
+    <button class="browse-dropdown-item browse-menu-item ${checked ? "is-selected" : ""}" type="button" data-action="${escapeHtml(action)}" data-value="${escapeHtml(value)}">
       <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">Group by album</span>
-        ${renderDropdownCheck(mode === "album")}
+        <span class="browse-dropdown-label">${escapeHtml(label)}</span>
+        ${renderDropdownCheck(checked)}
       </span>
-      <span class="browse-dropdown-meta">One cover per album</span>
-    </button>
-    <button class="browse-dropdown-item browse-dropdown-display-mode" data-action="${action}" data-value="song">
-      <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">All songs</span>
-        ${renderDropdownCheck(mode === "song")}
-      </span>
-      <span class="browse-dropdown-meta">One cover per song</span>
     </button>
   `;
 }
 
-function renderSortOptions(sort, action) {
-  const activeSort = sort || DEFAULT_BROWSE_SORT;
+function renderBrowseIconItem({ action, value = "", icon = "", label, selected = false, count = "", checked = null }) {
+  const trailing = checked !== null
+    ? renderDropdownCheck(Boolean(checked))
+    : (count !== "" && count !== null && count !== undefined
+      ? `<span class="browse-menu-count">${escapeHtml(String(count))}</span>`
+      : "");
   return `
-    <button class="browse-dropdown-item browse-dropdown-display-mode ${activeSort === "year-desc" ? "is-selected" : ""}" data-action="${action}" data-value="year-desc">
-      <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">Year: High to Low</span>
-        ${renderDropdownCheck(activeSort === "year-desc")}
+    <button class="browse-dropdown-item browse-menu-item ${selected ? "is-selected" : ""}" type="button" data-action="${escapeHtml(action)}" data-value="${escapeHtml(value)}">
+      <span class="browse-menu-row">
+        ${icon ? `<span class="settings-menu-icon">${icon}</span>` : ""}
+        <span class="browse-dropdown-label">${escapeHtml(label)}</span>
+        ${trailing}
       </span>
-      <span class="browse-dropdown-meta">Newest first</span>
     </button>
-    <button class="browse-dropdown-item browse-dropdown-display-mode ${activeSort === "year-asc" ? "is-selected" : ""}" data-action="${action}" data-value="year-asc">
-      <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">Year: Low to High</span>
-        ${renderDropdownCheck(activeSort === "year-asc")}
-      </span>
-      <span class="browse-dropdown-meta">Oldest first</span>
-    </button>
-    <button class="browse-dropdown-item browse-dropdown-display-mode ${activeSort === "title" ? "is-selected" : ""}" data-action="${action}" data-value="title">
-      <span class="browse-dropdown-label-row">
-        <span class="browse-dropdown-label">Title (A-Z)</span>
-        ${renderDropdownCheck(activeSort === "title")}
-      </span>
-      <span class="browse-dropdown-meta">Sort by name</span>
-    </button>
+  `;
+}
+
+function renderSortOptions(sort, action, { includeDefaultLabel = "", includeArtist = false, heading = "Sort by" } = {}) {
+  const activeSort = sort === "" && includeDefaultLabel ? "" : (sort || DEFAULT_BROWSE_SORT);
+  const items = [];
+  if (includeDefaultLabel) {
+    items.push([includeDefaultLabel, ""]);
+  }
+  items.push(
+    ["Year (newest first)", "year-desc"],
+    ["Year (oldest first)", "year-asc"],
+    ["Title (A–Z)", "title"]
+  );
+  if (includeArtist) {
+    items.push(["Artist (A–Z)", "artist"]);
+  }
+  return `
+    ${heading ? `<div class="browse-dropdown-section-heading">${escapeHtml(heading)}</div>` : ""}
+    ${items.map(([label, value]) => renderBrowseCheckItem({ action, value, label, checked: activeSort === value })).join("")}
   `;
 }
 
 function renderAlbumDropdown() {
-  const allSelected = state.mode === BROWSE_MODE.ALBUM && state.albumBrowseScope === "all";
-  const favouriteSelected = state.mode === BROWSE_MODE.ALBUM && state.albumBrowseScope === "favourite";
+  const allSelected = state.albumBrowseScope !== "favourite";
+  const favouriteSelected = state.albumBrowseScope === "favourite";
   el.albumDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${allSelected ? "is-selected" : ""}" data-action="album-all" data-value="">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">All Albums</span>
-        </span>
-        <span class="browse-dropdown-meta">Browse your full library</span>
-      </button>
-      <button class="browse-dropdown-item ${favouriteSelected ? "is-selected" : ""}" data-action="album-favourite" data-value="">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Favourite</span>
-        </span>
-        <span class="browse-dropdown-meta">Browse favourite albums only</span>
-      </button>
+      ${renderBrowseCheckItem({ action: "album-all", label: "All albums", checked: allSelected })}
+      ${renderBrowseCheckItem({ action: "album-favourite", label: "Favourite", checked: favouriteSelected })}
     </div>
     <div class="browse-dropdown-section">
-      ${renderSortOptions(state.albumBrowseSort, "album-sort")}
+      ${renderSortOptions(state.albumBrowseSort, "album-sort", { includeArtist: true, heading: "Sort by" })}
     </div>
   `;
   finalizeBrowseDropdown(el.albumDropdown, "Albums", getBrowseMenuCountText("album", state));
 }
 
 function renderSongsDropdown() {
-  const allSelected = state.mode === BROWSE_MODE.SONGS && state.songsBrowseScope === "all";
-  const favouriteSelected = state.mode === BROWSE_MODE.SONGS && state.songsBrowseScope === "favourite";
+  const allSelected = state.songsBrowseScope !== "favourite";
+  const favouriteSelected = state.songsBrowseScope === "favourite";
+  const grouped = state.songsDisplayMode === "album";
   el.songsDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      ${renderTrackDisplayModeOptions(state.songsDisplayMode, "songs-display")}
+      ${renderBrowseCheckItem({ action: "songs-all", label: "All songs", checked: allSelected })}
+      ${renderBrowseCheckItem({ action: "songs-favourite", label: "Favourite", checked: favouriteSelected })}
     </div>
     <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${allSelected ? "is-selected" : ""}" data-action="songs-all" data-value="">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Full library</span>
-        </span>
-        <span class="browse-dropdown-meta">Browse every track</span>
-      </button>
-      <button class="browse-dropdown-item ${favouriteSelected ? "is-selected" : ""}" data-action="songs-favourite" data-value="">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Favourite</span>
-        </span>
-        <span class="browse-dropdown-meta">Browse favourite songs only</span>
-      </button>
+      ${renderBrowseCheckItem({ action: "songs-group-toggle", label: "Group by album", checked: grouped })}
     </div>
     <div class="browse-dropdown-section">
-      ${renderSortOptions(state.songsBrowseSort, "songs-sort")}
+      ${renderSortOptions(state.songsBrowseSort, "songs-sort", { includeDefaultLabel: "Library order", heading: "Sort by" })}
     </div>
   `;
   finalizeBrowseDropdown(el.songsDropdown, "Songs", getBrowseMenuCountText("songs", state));
 }
 
 function renderPlaylistDropdown() {
-  const playlistItems = state.playlists.map((playlist) => `
-    <button class="browse-dropdown-item ${state.activePlaylistId === playlist.id ? "is-selected" : ""}" data-action="playlist" data-value="${escapeHtml(playlist.id)}">
-      <span class="browse-dropdown-label">${escapeHtml(playlist.name || "Playlist")}</span>
-      <span class="browse-dropdown-meta">${(playlist.trackIds || []).length} ${(playlist.trackIds || []).length === 1 ? "song" : "songs"}</span>
-    </button>
-  `).join("");
-  const smartItems = state.smartPlaylists.map((playlist) => `
-    <button class="browse-dropdown-item ${state.activeSmartPlaylistId === playlist.id ? "is-selected" : ""}" data-action="smart-playlist" data-value="${escapeHtml(playlist.id)}">
-      <span class="browse-dropdown-label">${escapeHtml(playlist.name || "Smart Playlist")}</span>
-      <span class="browse-dropdown-meta">${playlist.rules?.length || 0} ${playlist.rules?.length === 1 ? "rule" : "rules"}</span>
-    </button>
-  `).join("");
+  const grouped = state.playlistDisplayMode === "album";
+  const playlistItems = state.playlists.map((playlist) => renderBrowseIconItem({
+    action: "playlist",
+    value: playlist.id,
+    icon: BROWSE_MENU_ICONS.playlist,
+    label: playlist.name || "Playlist",
+    selected: state.mode === BROWSE_MODE.PLAYLIST && state.activePlaylistId === playlist.id,
+    count: (playlist.trackIds || []).length
+  })).join("");
+  const smartItems = state.smartPlaylists.map((playlist) => renderBrowseIconItem({
+    action: "smart-playlist",
+    value: playlist.id,
+    icon: BROWSE_MENU_ICONS.playlist,
+    label: playlist.name || "Smart Playlist",
+    selected: state.mode === BROWSE_MODE.SMART_PLAYLIST && state.activeSmartPlaylistId === playlist.id,
+    count: playlist.rules?.length ? `${playlist.rules.length}` : ""
+  })).join("");
   el.playlistDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      ${renderTrackDisplayModeOptions(state.playlistDisplayMode, "playlist-display")}
+      ${renderBrowseIconItem({ action: "create-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Playlist…" })}
+      ${renderBrowseIconItem({ action: "create-smart-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Smart Playlist…" })}
+    </div>
+    ${playlistItems || smartItems ? `
+      <div class="browse-dropdown-section">
+        <div class="browse-dropdown-section-heading">Saved playlists</div>
+        ${playlistItems}
+        ${smartItems}
+      </div>
+    ` : ""}
+    <div class="browse-dropdown-section">
+      ${renderBrowseCheckItem({ action: "playlist-group-toggle", label: "Group by album", checked: grouped })}
     </div>
     <div class="browse-dropdown-section">
-      ${renderSortOptions(state.playlistBrowseSort, "playlist-sort")}
-    </div>
-    <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item" data-action="create-playlist">
-        <span class="browse-dropdown-label">Create Playlist...</span>
-        <span class="browse-dropdown-meta">Save songs to a new playlist</span>
-      </button>
-      ${playlistItems || `
-        <button class="browse-dropdown-item" disabled>
-          <span class="browse-dropdown-label">No saved playlists</span>
-          <span class="browse-dropdown-meta">Create one from a song menu</span>
-        </button>
-      `}
-    </div>
-    <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item" data-action="create-smart-playlist">
-        <span class="browse-dropdown-label">Create Smart Playlist...</span>
-        <span class="browse-dropdown-meta">Set rules, limit, and live updating</span>
-      </button>
-      ${smartItems || `
-        <button class="browse-dropdown-item" disabled>
-          <span class="browse-dropdown-label">No saved smart playlists</span>
-          <span class="browse-dropdown-meta">Create one from rules</span>
-        </button>
-      `}
+      ${renderSortOptions(state.playlistBrowseSort, "playlist-sort", { includeDefaultLabel: "Playlist order", heading: "Sort songs by" })}
     </div>
   `;
   finalizeBrowseDropdown(el.playlistDropdown, "Playlists", getBrowseMenuCountText("playlist", state));
 }
 
 function renderArtistDropdown() {
-  const selectedComposerTitle = state.selectedComposer || "Select composer";
-  const artistModeSelected = state.mode === BROWSE_MODE.ARTIST || state.activeArtistPanel !== "composer";
-  const composerModeSelected = state.mode === BROWSE_MODE.COMPOSER || state.activeArtistPanel === "composer";
-  const artistItems = state.artists.map((artist) => `
-    <button class="browse-dropdown-item ${state.mode === BROWSE_MODE.ARTIST && state.selectedArtist === artist.name ? "is-selected" : ""}" data-action="artist" data-value="${escapeHtml(artist.name)}">
-      <span class="browse-dropdown-label">${escapeHtml(artist.name)}</span>
-      <span class="browse-dropdown-meta">${artist.album_count || artist.albumCount || 0} albums</span>
-    </button>
-  `).join("");
+  const showingComposers = state.activeArtistPanel === "composer";
+  const artistItems = state.artists.map((artist) => renderBrowseIconItem({
+    action: "artist",
+    value: artist.name,
+    label: artist.name,
+    selected: state.mode === BROWSE_MODE.ARTIST && state.selectedArtist === artist.name,
+    count: artist.album_count || artist.albumCount || 0
+  })).join("");
   const composerItems = state.composers.map((composer) => {
     const value = String(composer.name ?? composer.value ?? composer);
     const count = composer.album_count || composer.albumCount || 0;
-    return `
-      <button class="browse-dropdown-item ${state.mode === BROWSE_MODE.COMPOSER && state.selectedComposer === value ? "is-selected" : ""}" data-action="composer" data-value="${escapeHtml(value)}">
-        <span class="browse-dropdown-label">${escapeHtml(value)}</span>
-        <span class="browse-dropdown-meta">${count ? `${count} albums` : state.selectedComposer === value ? "Selected" : "\u00A0"}</span>
-      </button>
-    `;
+    return renderBrowseIconItem({
+      action: "composer",
+      value,
+      label: value,
+      selected: state.mode === BROWSE_MODE.COMPOSER && state.selectedComposer === value,
+      count: count || ""
+    });
   }).join("");
 
   el.artistDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${artistModeSelected ? "is-selected" : ""}" data-action="artist-panel" data-value="artist">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Artists</span>
-          ${renderDropdownCheck(artistModeSelected)}
-        </span>
-        <span class="browse-dropdown-meta">${escapeHtml(state.selectedArtist || "Select artist")}</span>
-      </button>
-      <button class="browse-dropdown-item ${composerModeSelected ? "is-selected" : ""}" data-action="artist-panel" data-value="composer">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Composers</span>
-          ${renderDropdownCheck(composerModeSelected)}
-        </span>
-        <span class="browse-dropdown-meta">${escapeHtml(selectedComposerTitle)}</span>
-      </button>
+      ${renderBrowseIconItem({ action: "artist-panel", value: "artist", icon: BROWSE_MENU_ICONS.artists, label: "Browse artists", selected: !showingComposers, checked: !showingComposers })}
+      ${renderBrowseIconItem({ action: "artist-panel", value: "composer", icon: BROWSE_MENU_ICONS.composers, label: "Browse composers", selected: showingComposers, checked: showingComposers })}
     </div>
     <div class="browse-dropdown-section">
-      ${renderSortOptions(state.artistBrowseSort, "artist-sort")}
+      ${renderSortOptions(state.artistBrowseSort, "artist-sort", { heading: "Sort albums by" })}
     </div>
     <div class="browse-dropdown-section">
-      ${state.activeArtistPanel === "composer" ? "" : (artistItems || `
-        <button class="browse-dropdown-item" disabled>
-          <span class="browse-dropdown-label">No artists</span>
-        </button>
-      `)}
-      ${state.activeArtistPanel === "composer" ? (composerItems || `<button class="browse-dropdown-item" disabled><span class="browse-dropdown-label">No composers</span></button>`) : ""}
+      <div class="browse-dropdown-section-heading">${showingComposers ? "Composers" : "Artists"}</div>
+      ${showingComposers
+        ? (composerItems || `<button class="browse-dropdown-item browse-menu-item" disabled><span class="browse-dropdown-label">No composers</span></button>`)
+        : (artistItems || `<button class="browse-dropdown-item browse-menu-item" disabled><span class="browse-dropdown-label">No artists</span></button>`)}
     </div>
   `;
-  const title = state.activeArtistPanel === "composer" ? "Composers" : "Artists";
+  const title = showingComposers ? "Composers" : "Artists";
   finalizeBrowseDropdown(el.artistDropdown, title, getBrowseMenuCountText("artist", state));
 }
 
 function renderMoreDropdown() {
-  const selectedYearTitle = state.selectedYear || "Select year";
-  const selectedGenreTitle = state.selectedGenre || "Select genre";
   const yearItems = state.years.map((year) => {
     const value = String(year.year ?? year.value ?? year.name ?? year);
     const count = year.album_count || year.albumCount || 0;
-    return `
-      <button class="browse-dropdown-item ${state.mode === BROWSE_MODE.YEAR && state.selectedYear === value ? "is-selected" : ""}" data-action="year" data-value="${escapeHtml(value)}">
-        <span class="browse-dropdown-label">${escapeHtml(value)}</span>
-        <span class="browse-dropdown-meta">${count ? `${count} albums` : state.selectedYear === value ? "Selected" : "\u00A0"}</span>
-      </button>
-    `;
+    return renderBrowseIconItem({
+      action: "year",
+      value,
+      label: value,
+      selected: state.mode === BROWSE_MODE.YEAR && state.selectedYear === value,
+      count: count || ""
+    });
   }).join("");
   const genreItems = state.genres.map((genre) => {
     const value = String(genre.name ?? genre.value ?? genre);
     const count = genre.album_count || genre.albumCount || 0;
-    return `
-      <button class="browse-dropdown-item ${state.mode === BROWSE_MODE.GENRE && state.selectedGenre === value ? "is-selected" : ""}" data-action="genre" data-value="${escapeHtml(value)}">
-        <span class="browse-dropdown-label">${escapeHtml(value)}</span>
-        <span class="browse-dropdown-meta">${count ? `${count} albums` : "\u00A0"}</span>
-      </button>
-    `;
+    return renderBrowseIconItem({
+      action: "genre",
+      value,
+      label: value,
+      selected: state.mode === BROWSE_MODE.GENRE && state.selectedGenre === value,
+      count: count || ""
+    });
   }).join("");
-
-  const radioScopeSection = state.activeMorePanel === "radio" ? `
-    <div class="browse-dropdown-section browse-dropdown-sublist">
-      <button class="browse-dropdown-item" data-action="radio-scope" data-value="favourites">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">Favourite stations</span>
-          ${renderDropdownCheck(state.radioScope === "favourites")}
-        </span>
-        <span class="browse-dropdown-meta">Your starred radio</span>
-      </button>
-      <button class="browse-dropdown-item" data-action="radio-scope" data-value="all">
-        <span class="browse-dropdown-label-row">
-          <span class="browse-dropdown-label">All saved stations</span>
-          ${renderDropdownCheck(state.radioScope === "all")}
-        </span>
-        <span class="browse-dropdown-meta">Every station in your library</span>
-      </button>
-      <button class="browse-dropdown-item" data-action="radio-search">
-        <span class="browse-dropdown-label">Search stations</span>
-        <span class="browse-dropdown-meta">Find internet radio worldwide</span>
-      </button>
-    </div>
-  ` : "";
 
   el.moreDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${state.activeMorePanel === "radio" ? "is-selected" : ""}" data-action="more-panel" data-value="radio">
-        <span class="browse-dropdown-label">Radio</span>
-        <span class="browse-dropdown-meta">${state.mode === BROWSE_MODE.RADIO ? (state.radioScope === "favourites" ? "Favourites" : "All saved") : "Listen to internet radio"}</span>
-      </button>
-      ${radioScopeSection}
-    </div>
-    <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${state.activeMorePanel === "year" ? "is-selected" : ""}" data-action="more-panel" data-value="year">
-        <span class="browse-dropdown-label">Years</span>
-        <span class="browse-dropdown-meta">${escapeHtml(selectedYearTitle)}</span>
-      </button>
-      ${state.activeMorePanel === "year" ? `<div class="browse-dropdown-sublist">${yearItems || `<button class="browse-dropdown-item" disabled><span class="browse-dropdown-label">No years</span></button>`}</div>` : ""}
-    </div>
-    <div class="browse-dropdown-section">
-      <button class="browse-dropdown-item ${state.activeMorePanel === "genre" ? "is-selected" : ""}" data-action="more-panel" data-value="genre">
-        <span class="browse-dropdown-label">Genres</span>
-        <span class="browse-dropdown-meta">${escapeHtml(selectedGenreTitle)}</span>
-      </button>
-      ${state.activeMorePanel === "genre" ? `<div class="browse-dropdown-sublist">${genreItems || `<button class="browse-dropdown-item" disabled><span class="browse-dropdown-label">No genres</span></button>`}</div>` : ""}
+      ${renderBrowseIconItem({ action: "more-saved-stations", icon: BROWSE_MENU_ICONS.savedStations, label: "Saved stations", selected: state.mode === BROWSE_MODE.RADIO })}
+      ${renderBrowseIconItem({ action: "radio-search", icon: BROWSE_MENU_ICONS.search, label: "Find internet radio…" })}
+      ${renderBrowseIconItem({ action: "more-panel", value: "year", icon: BROWSE_MENU_ICONS.calendar, label: "Years", selected: state.activeMorePanel === "year" || state.mode === BROWSE_MODE.YEAR })}
+      ${state.activeMorePanel === "year" ? `<div class="browse-dropdown-sublist">${yearItems || `<button class="browse-dropdown-item browse-menu-item" disabled><span class="browse-dropdown-label">No years</span></button>`}</div>` : ""}
+      ${renderBrowseIconItem({ action: "more-panel", value: "genre", icon: BROWSE_MENU_ICONS.composers, label: "Genres", selected: state.activeMorePanel === "genre" || state.mode === BROWSE_MODE.GENRE })}
+      ${state.activeMorePanel === "genre" ? `<div class="browse-dropdown-sublist">${genreItems || `<button class="browse-dropdown-item browse-menu-item" disabled><span class="browse-dropdown-label">No genres</span></button>`}</div>` : ""}
+      ${renderBrowseIconItem({ action: "more-toprated", icon: BROWSE_MENU_ICONS.albums, label: "Highest rated albums", selected: state.mode === BROWSE_MODE.RATING })}
     </div>
   `;
   finalizeBrowseDropdown(el.moreDropdown, "More", getBrowseMenuCountText("more", state));
@@ -9090,7 +9032,7 @@ async function handleBrowseMenuAction(event) {
   }
   if (action === "album-sort") {
     closeDropdowns();
-    state.albumBrowseSort = ["year-asc", "year-desc", "title"].includes(value) ? value : DEFAULT_BROWSE_SORT;
+    state.albumBrowseSort = ["year-asc", "year-desc", "title", "artist"].includes(value) ? value : DEFAULT_BROWSE_SORT;
     saveBrowseState();
     if (isAlbumBrowseListContext()) {
       applyAlbumBrowseSort();
@@ -9100,12 +9042,16 @@ async function handleBrowseMenuAction(event) {
     }
     return;
   }
+  if (action === "songs-group-toggle") {
+    closeDropdowns();
+    state.songsDisplayMode = state.songsDisplayMode === "album" ? "song" : "album";
+    await loadSongBrowse(state.songsBrowseScope || "all");
+    return;
+  }
   if (action === "songs-display") {
     closeDropdowns();
     state.songsDisplayMode = value === "song" ? "song" : "album";
-    if (state.mode === BROWSE_MODE.SONGS) await loadSongBrowse(state.songsBrowseScope);
-    else saveBrowseState();
-    renderBrowseMenus();
+    await loadSongBrowse(state.songsBrowseScope || "all");
     return;
   }
   if (action === "songs-favourite") {
@@ -9115,9 +9061,9 @@ async function handleBrowseMenuAction(event) {
   }
   if (action === "songs-sort" || action === "songs-favourite-sort") {
     closeDropdowns();
-    state.songsBrowseSort = ["year-asc", "year-desc", "title"].includes(value) ? value : DEFAULT_BROWSE_SORT;
+    state.songsBrowseSort = ["", "year-asc", "year-desc", "title"].includes(value) ? value : DEFAULT_BROWSE_SORT;
     saveBrowseState();
-    if (state.mode === BROWSE_MODE.SONGS) {
+    if (state.mode === BROWSE_MODE.SONGS && state.songsBrowseSort !== "") {
       applySongsBrowseSort();
       renderBrowseMenus();
     } else {
@@ -9135,9 +9081,11 @@ async function handleBrowseMenuAction(event) {
     renderBrowseMenus();
     return;
   }
-  if (action === "playlist-display") {
+  if (action === "playlist-group-toggle" || action === "playlist-display") {
     closeDropdowns();
-    state.playlistDisplayMode = value === "song" ? "song" : "album";
+    state.playlistDisplayMode = action === "playlist-group-toggle"
+      ? (state.playlistDisplayMode === "album" ? "song" : "album")
+      : (value === "song" ? "song" : "album");
     if (state.mode === BROWSE_MODE.SMART_PLAYLIST && state.activeSmartPlaylistId) {
       await loadSmartPlaylist(state.activeSmartPlaylistId);
       return;
@@ -9152,10 +9100,14 @@ async function handleBrowseMenuAction(event) {
   }
   if (action === "playlist-sort") {
     closeDropdowns();
-    state.playlistBrowseSort = ["year-asc", "year-desc", "title"].includes(value) ? value : DEFAULT_BROWSE_SORT;
+    state.playlistBrowseSort = ["", "year-asc", "year-desc", "title"].includes(value) ? value : DEFAULT_BROWSE_SORT;
     saveBrowseState();
-    if (state.mode === BROWSE_MODE.SMART_PLAYLIST || state.mode === BROWSE_MODE.PLAYLIST) {
-      applyPlaylistBrowseSort();
+    if (state.mode === BROWSE_MODE.SMART_PLAYLIST && state.activeSmartPlaylistId) {
+      if (state.playlistBrowseSort === "") await loadSmartPlaylist(state.activeSmartPlaylistId);
+      else applyPlaylistBrowseSort();
+    } else if (state.mode === BROWSE_MODE.PLAYLIST && state.activePlaylistId) {
+      if (state.playlistBrowseSort === "") await loadRegularPlaylist(state.activePlaylistId);
+      else applyPlaylistBrowseSort();
     }
     renderBrowseMenus();
     return;
@@ -9179,6 +9131,20 @@ async function handleBrowseMenuAction(event) {
     await loadSmartPlaylist(value);
     return;
   }
+  if (action === "more-saved-stations") {
+    closeDropdowns();
+    state.activeMorePanel = "";
+    await loadRadioBrowse("all");
+    renderBrowseMenus();
+    return;
+  }
+  if (action === "more-toprated") {
+    closeDropdowns();
+    state.activeMorePanel = "";
+    await loadAlbums({ resetIndex: true, filter: "toprated", mode: BROWSE_MODE.RATING });
+    renderBrowseMenus();
+    return;
+  }
   if (action === "more-panel") {
     const opening = state.activeMorePanel !== value;
     state.activeMorePanel = state.activeMorePanel === value ? "" : value;
@@ -9190,7 +9156,7 @@ async function handleBrowseMenuAction(event) {
     return;
   }
   if (action === "artist-panel") {
-    state.activeArtistPanel = state.activeArtistPanel === value ? "" : value;
+    state.activeArtistPanel = value === "composer" ? "composer" : "artist";
     state.activeDropdown = "artist-dropdown";
     renderBrowseMenus();
     return;
@@ -10437,7 +10403,7 @@ async function refreshLibraryAfterSourceChange() {
   state.playlists = [];
   await Promise.all([
     loadPlaylists().catch(() => {}),
-    loadFavourites().catch(() => {}),
+    loadFavourites({ force: true }).catch(() => {}),
     loadRadioStations().catch(() => {})
   ]);
   await loadAlbumBrowse(state.albumBrowseScope || "all").catch(() => {});
