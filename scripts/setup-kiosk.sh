@@ -59,6 +59,50 @@ user-background=false
 hide-user-image=true
 EOF
 
+# Precompile Python backend bytecode so first boot doesn't spend CPU compiling modules.
+if [ -d /opt/pitunes/backend ] && command -v python3 >/dev/null 2>&1; then
+  python3 -m compileall -q /opt/pitunes/backend 2>/dev/null || true
+fi
+
+# Defer non-display wireless/discovery daemons (Bluetooth UART/BlueALSA, AirPlay, mDNS)
+# by 8 s so LightDM, Xorg, nginx, MPD, pitunes-api, and Chromium get full CPU & SD I/O at boot.
+for unit in \
+  hciuart.service \
+  bluetooth.service \
+  bluealsa.service \
+  pitunes-bluetooth-discoverable.service \
+  pitunes-bt-agent.service \
+  pitunes-bluealsa-aplay.service \
+  nqptp.service \
+  shairport-sync.service \
+  avahi-daemon.socket \
+  avahi-daemon.service; do
+  systemctl disable "${unit}" 2>/dev/null || true
+done
+cat >/etc/systemd/system/pitunes-late-services.service <<'EOF'
+[Unit]
+Description=Start deferred PiTunes wireless and discovery services after UI boot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for u in avahi-daemon.socket avahi-daemon.service hciuart.service bluetooth.service bluealsa.service pitunes-bt-agent.service pitunes-bluealsa-aplay.service pitunes-bluetooth-discoverable.service nqptp.service shairport-sync.service; do systemctl cat "$u" >/dev/null 2>&1 && systemctl start --no-block "$u" || true; done'
+EOF
+cat >/etc/systemd/system/pitunes-late-services.timer <<'EOF'
+[Unit]
+Description=Defer non-display PiTunes background services until after UI startup
+
+[Timer]
+OnBootSec=8s
+AccuracySec=1s
+Unit=pitunes-late-services.service
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl enable pitunes-late-services.timer
+
 systemctl enable lightdm
 if systemctl cat pitunes-display.service >/dev/null 2>&1; then
   systemctl disable pitunes-display.service 2>/dev/null || true
