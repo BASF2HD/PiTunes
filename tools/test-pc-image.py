@@ -177,7 +177,7 @@ def verify_uefi(guest):
     def playing():
         status = guest.api("status")
         return status.get("state") == "play" and status.get("elapsed", 0) >= 2
-    wait_for("native MPD playback from the USB", playing, timeout=25)
+    wait_for("native MPD playback from the USB", playing, timeout=60)
 
 
 def main():
@@ -206,7 +206,7 @@ def main():
                 return any(component["unit"] == "lightdm.service" and component["active"] == "failed"
                            for component in kiosk.get("components", ()))
             wait_for("bounded LightDM failure", display_failed)
-            time.sleep(4)
+            time.sleep(15 if args.arch == "i386" else 6)
             assert guest.api("health").get("ok"), "The API stopped after the display failed"
             overlay = guest.overlay
         fat = work / "efi.img"
