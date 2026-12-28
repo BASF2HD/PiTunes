@@ -1847,11 +1847,12 @@ function favouriteSetsChanged(nextTracks, nextAlbums) {
   return false;
 }
 
-async function refreshStarredTracksCache() {
+async function refreshStarredTracksCache({ fresh = false } = {}) {
   state.favouriteAlbumIdsFromTracks = new Set();
   state.starredTracksCache = [];
   if (!state.favouriteTracks.size) return;
-  const starred = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
+  const url = fresh ? "/api/library/starred/tracks?fresh=1" : "/api/library/starred/tracks";
+  const starred = await apiGet(url).catch(() => ({ tracks: [] }));
   state.starredTracksCache = (starred.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
   for (const track of state.starredTracksCache) {
     const albumId = String(track.albumId || "");
@@ -1866,16 +1867,16 @@ async function loadFavourites({ force = false } = {}) {
   if (favouritesLoadPromise && !force) return favouritesLoadPromise;
 
   favouritesLoadPromise = (async () => {
-    const data = await apiGet("/api/library/favourites");
+    const data = await apiGet(force ? "/api/library/favourites?fresh=1" : "/api/library/favourites");
     const nextTracks = new Set(data.tracks || []);
     const nextAlbums = new Set((data.albums || []).map(String));
     const changed = force || favouriteSetsChanged(nextTracks, nextAlbums);
     state.favouriteTracks = nextTracks;
     state.favouriteAlbums = nextAlbums;
     if (changed) {
-      await refreshStarredTracksCache();
+      await refreshStarredTracksCache({ fresh: false });
     } else if (state.favouriteTracks.size && !state.starredTracksCache.length) {
-      await refreshStarredTracksCache();
+      await refreshStarredTracksCache({ fresh: false });
     }
     favouritesCacheLoadedAt = Date.now();
   })().finally(() => {
@@ -2556,9 +2557,13 @@ async function loadSongBrowse(scope = state.songsBrowseScope) {
 
   if (favouriteScope) {
     await loadFavourites({ force: true });
-    const data = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
-    const tracks = (data.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
-    state.starredTracksCache = tracks;
+    let tracks = state.starredTracksCache;
+    if (!tracks.length && state.favouriteTracks.size) {
+      const data = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
+      tracks = (data.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
+      state.starredTracksCache = tracks;
+    }
+    state.favouriteAlbumIdsFromTracks = new Set(tracks.map((t) => String(t.albumId || "")).filter(Boolean));
     state.entries = buildSongBrowseEntries(tracks);
     state.total = state.entries.length;
     state.drawerTracks = tracks;
@@ -3433,6 +3438,16 @@ function setTrackFavouriteState(track, starred) {
       if (sameTrack(item, track)) item.starred = starred;
     }
   }
+  if (starred) {
+    if (!state.starredTracksCache.some((item) => sameTrack(item, track))) {
+      state.starredTracksCache = [...state.starredTracksCache, { ...track, starred: true }];
+    }
+  } else {
+    state.starredTracksCache = state.starredTracksCache.filter((item) => !sameTrack(item, track));
+  }
+  state.favouriteAlbumIdsFromTracks = new Set(
+    state.starredTracksCache.map((item) => String(item.albumId || "")).filter(Boolean)
+  );
   if (sameTrack(state.currentSong, track)) state.currentSong.starred = starred;
   track.starred = starred;
 }

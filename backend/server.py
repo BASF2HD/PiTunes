@@ -402,6 +402,8 @@ def compat_albums(query):
             toprated = True
             sort = "rating"
         elif filter_value.startswith("favourite"):
+            if lib_navidrome:
+                lib_navidrome.sync_favourites(force=(first_value(query.get("fresh")) == "1"))
             album_ids = [int(value) for value in lib_userdata.favourite_albums() if str(value).isdigit()]
             if not album_ids:
                 return {"albums": [], "total": 0, "offset": offset, "limit": limit}
@@ -508,7 +510,9 @@ def compat_composers():
     return {"composers": []}
 
 
-def compat_favourites():
+def compat_favourites(query=None):
+    if lib_navidrome:
+        lib_navidrome.sync_favourites(force=(first_value((query or {}).get("fresh")) == "1"))
     return {
         "tracks": sorted(lib_userdata.favourite_tracks()),
         "albums": sorted(lib_userdata.favourite_albums()),
@@ -517,8 +521,11 @@ def compat_favourites():
 
 def compat_starred_tracks(query=None):
     count_only = first_value((query or {}).get("limit")) == "0"
+    fresh = first_value((query or {}).get("fresh")) == "1"
     if not use_library():
         return {"total": 0} if count_only else {"tracks": []}
+    if lib_navidrome and (not count_only or fresh):
+        lib_navidrome.sync_favourites(force=fresh)
     return lib_queries.list_starred_tracks(sorted(lib_userdata.favourite_tracks()), count_only=count_only)
 
 
@@ -2295,7 +2302,7 @@ class Handler(BaseHTTPRequestHandler):
                     else {"tracks": [], "total": 0}
                 )
             elif parsed.path == "/api/library/favourites":
-                self.send_json(compat_favourites())
+                self.send_json(compat_favourites(query))
             elif parsed.path == "/api/library/starred/tracks":
                 self.send_json(compat_starred_tracks(query))
             elif parsed.path == "/api/library/radio":
