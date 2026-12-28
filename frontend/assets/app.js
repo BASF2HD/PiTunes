@@ -2557,8 +2557,8 @@ async function loadSongBrowse(scope = state.songsBrowseScope) {
 
   if (favouriteScope) {
     await loadFavourites({ force: true });
-    let tracks = state.starredTracksCache;
-    if (!tracks.length && state.favouriteTracks.size) {
+    let tracks = Array.isArray(state.starredTracksCache) ? state.starredTracksCache : [];
+    if (!tracks.length && (!state.favouriteTracks || state.favouriteTracks.size > 0)) {
       const data = await apiGet("/api/library/starred/tracks").catch(() => ({ tracks: [] }));
       tracks = (data.tracks || []).map(normalizeTrack).map(enrichTrackFromAlbum);
       state.starredTracksCache = tracks;
