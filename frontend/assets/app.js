@@ -6021,8 +6021,8 @@ function renderPlaylistDropdown() {
   })).join("");
   el.playlistDropdown.innerHTML = `
     <div class="browse-dropdown-section">
-      ${renderBrowseIconItem({ action: "create-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Playlist…" })}
-      ${renderBrowseIconItem({ action: "create-smart-playlist", icon: BROWSE_MENU_ICONS.smartPlaylist, label: "Create Smart Playlist…" })}
+      ${renderBrowseIconItem({ action: "create-playlist", icon: BROWSE_MENU_ICONS.plus, label: "Create Playlist" })}
+      ${renderBrowseIconItem({ action: "create-smart-playlist", icon: BROWSE_MENU_ICONS.smartPlaylist, label: "Create Smart Playlist" })}
     </div>
     ${playlistItems || smartItems ? `
       <div class="browse-dropdown-section">
@@ -6112,7 +6112,7 @@ function renderMoreDropdown() {
   el.moreDropdown.innerHTML = `
     <div class="browse-dropdown-section">
       ${renderBrowseIconItem({ action: "more-saved-stations", icon: BROWSE_MENU_ICONS.savedStations, label: "Saved stations", selected: state.mode === BROWSE_MODE.RADIO })}
-      ${renderBrowseIconItem({ action: "radio-search", icon: BROWSE_MENU_ICONS.search, label: "Find internet radio…" })}
+      ${renderBrowseIconItem({ action: "radio-search", icon: BROWSE_MENU_ICONS.search, label: "Find internet radio" })}
       ${renderBrowseIconItem({ action: "more-panel", value: "year", icon: BROWSE_MENU_ICONS.calendar, label: "Years", selected: state.activeMorePanel === "year" || state.mode === BROWSE_MODE.YEAR })}
       ${state.activeMorePanel === "year" ? `<div class="browse-dropdown-sublist">${yearItems || `<button class="browse-dropdown-item browse-menu-item" disabled><span class="browse-dropdown-label">No years</span></button>`}</div>` : ""}
       ${renderBrowseIconItem({ action: "more-panel", value: "genre", icon: BROWSE_MENU_ICONS.composers, label: "Genres", selected: state.activeMorePanel === "genre" || state.mode === BROWSE_MODE.GENRE })}
